@@ -556,7 +556,9 @@ impl canvas::Program<TableMessage> for Table<'_> {
                         Some(TableMessage::HScroll(self.hscroll + dx)),
                     );
                 }
-                (Status::Captured, Some(TableMessage::Scroll(dy)))
+                // The list scrolls the other way round than the platform's
+                // default: a wheel-down moves the view down the list.
+                (Status::Captured, Some(TableMessage::Scroll(-dy)))
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let Some(point) = cursor.position_in(bounds) else {
