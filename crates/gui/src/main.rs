@@ -545,7 +545,7 @@ impl Default for App {
             status = "No profiles yet; fill in the fields and save".to_owned();
         }
 
-        Self {
+        let mut app = Self {
             config,
             config_path,
             fields,
@@ -624,7 +624,19 @@ impl Default for App {
             measure_started: None,
             measure_finished: false,
             frames: 0,
+        };
+        // A .torrent handed over by the desktop (double-click, "Open with")
+        // arrives as the first positional argument: open the Add modal with it.
+        // It only prepares the form; the daemon still needs to be connected.
+        if let Some(path) = std::env::args_os().skip(1).map(PathBuf::from).find(|path| {
+            !path.to_string_lossy().starts_with('-')
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
+        }) {
+            app.prepare_add(path);
         }
+        app
     }
 }
 

@@ -50,7 +50,11 @@ The `ferrent` package installs:
 - `/usr/share/man/man1/ferrentd.1.gz`, `ferrent-cli.1.gz`
 
 `ferrent-gui` installs `/usr/bin/ferrent-gui`, the desktop entry and the icon,
-and depends on `ferrent`.
+and depends on `ferrent`. The entry claims `application/x-bittorrent` and its
+`postinst` refreshes the desktop database and points the MIME type at Ferrent
+for the installing user, so a double-clicked `.torrent` opens the client with
+that file in the add dialog. The binary takes the path as its first argument
+(`ferrent-gui /path/to/file.torrent`).
 
 `postinst` creates the `ferrent` system user/group, `/var/lib/ferrent`, and a
 random API token in `/etc/ferrent/token` (`0640 root:ferrent`). The token is

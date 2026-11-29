@@ -59,3 +59,6 @@ assets = [
     ["assets/icon.png", "usr/share/icons/hicolor/128x128/apps/ferrent.png", "644"],
     ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/ferrent.png", "644"],
 ]
+# The postinst refreshes the desktop database and points the .torrent MIME type
+# at this entry, so a fetched .torrent opens Ferrent after an apt install.
+maintainer-scripts = "../../packaging/debian/gui"
