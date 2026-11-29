@@ -149,7 +149,7 @@ $ ferrent-cli files 7 --set 0=skip,2=high
 A fájllista és a prioritások; a `--set` `index=level` párokat vár
 (`skip|low|normal|high` vagy `0-7`), a nem említett fájl `normal` marad.
 
-### `ferrent-cli trackers <id> [--add <url>] [--remove <url>]`
+### `ferrent-cli trackers <id> [--add <url>] [--remove <url>] [--announce]`
 
 ```text
 $ ferrent-cli trackers 7 --add udp://tracker.example:6969
@@ -159,6 +159,28 @@ udp://tracker.example:6969  working  12 seeds  4 leechers
 Egy URL-t ír a listába (http/https/udp/ws, host kötelező), majd kiírja a
 friss listát. `--json`: `{"url", "status", "seeds", "leechers", "message",
 "next_announce", "fails"}` tömb.
+
+Az `--announce` azonnal hirdet minden trackerre. A libtorrent egy elbukott
+trackert hostnév szerint, session-szintű backoffba tesz („skipping tracker
+announce (unreachable)”), és onnantól nem próbálkozik — pause/resume sem
+tisztítja; ez a kapcsoló restar nélkül kényszeríti ki az announce-ot.
+
+### `ferrent-cli net [--test]`
+
+```text
+$ ferrent-cli net --test
+port:       :46845
+configured: 46845
+listening:  yes
+inbound:    yes (a peer connected from outside)
+test:       Listening on :46845 and the endpoint accepts TCP.
+```
+
+A bejövő port állapota: melyik porton figyel a session, mi van a configban,
+és jött-e már kívülről peer kapcsolat. A `--test` a daemon öntesztjét is
+lefuttatja (TCP-próba a beállított végpontra). `--json`: `listen_port`,
+`configured_listen_port`, `listening`, `has_incoming_connections`, és
+`--test` esetén `detail`.
 
 ### `ferrent-cli webseeds <id> [--set <url,url>]`
 

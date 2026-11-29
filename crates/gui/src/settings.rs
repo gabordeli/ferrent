@@ -95,6 +95,7 @@ pub enum ConfigField {
     DataDir,
     DownloadDir,
     Bind,
+    ListenPort,
     TokenFile,
     DownloadRateLimit,
     UploadRateLimit,
@@ -116,6 +117,7 @@ impl ConfigField {
             Self::DataDir => crate::i18n::t("Data directory"),
             Self::DownloadDir => crate::i18n::t("Download directory"),
             Self::Bind => crate::i18n::t("Bind address"),
+            Self::ListenPort => crate::i18n::t("Incoming port (TCP+UDP)"),
             Self::TokenFile => crate::i18n::t("Token file"),
             Self::DownloadRateLimit => crate::i18n::t("Download limit (B/s)"),
             Self::UploadRateLimit => crate::i18n::t("Upload limit (B/s)"),
@@ -144,6 +146,7 @@ impl ConfigField {
             | Self::ActiveDownloads
             | Self::ActiveSeeds
             | Self::ActiveLimit
+            | Self::ListenPort
             | Self::ProxyType
             | Self::ProxyHost
             | Self::ProxyPort
@@ -160,6 +163,7 @@ pub struct ConfigForm {
     pub data_dir: String,
     pub download_dir: String,
     pub bind: String,
+    pub listen_port: String,
     pub token_file: String,
     pub download_rate_limit: String,
     pub upload_rate_limit: String,
@@ -204,6 +208,7 @@ impl Default for ConfigForm {
             data_dir: String::new(),
             download_dir: String::new(),
             bind: String::new(),
+            listen_port: "0".to_owned(),
             token_file: String::new(),
             download_rate_limit: "0".to_owned(),
             upload_rate_limit: "0".to_owned(),
@@ -265,6 +270,7 @@ impl ConfigForm {
             data_dir: text("data_dir"),
             download_dir: text("download_dir"),
             bind: text("bind"),
+            listen_port: number("network", "listen_port"),
             token_file: text("token_file"),
             download_rate_limit: number("session", "download_rate_limit"),
             upload_rate_limit: number("session", "upload_rate_limit"),
@@ -292,6 +298,7 @@ impl ConfigForm {
             ConfigField::DataDir => &self.data_dir,
             ConfigField::DownloadDir => &self.download_dir,
             ConfigField::Bind => &self.bind,
+            ConfigField::ListenPort => &self.listen_port,
             ConfigField::TokenFile => &self.token_file,
             ConfigField::DownloadRateLimit => &self.download_rate_limit,
             ConfigField::UploadRateLimit => &self.upload_rate_limit,
@@ -313,6 +320,7 @@ impl ConfigForm {
             ConfigField::DataDir => self.data_dir = text,
             ConfigField::DownloadDir => self.download_dir = text,
             ConfigField::Bind => self.bind = text,
+            ConfigField::ListenPort => self.listen_port = text,
             ConfigField::TokenFile => self.token_file = text,
             ConfigField::DownloadRateLimit => self.download_rate_limit = text,
             ConfigField::UploadRateLimit => self.upload_rate_limit = text,
@@ -369,6 +377,10 @@ impl ConfigForm {
             ("Upload limit", &self.upload_rate_limit),
         ] {
             parse_number(text, name, u64::MAX)?;
+        }
+        let listen_port = parse_number(&self.listen_port, "Incoming port", u64::from(u16::MAX))?;
+        if listen_port != 0 && listen_port < 1024 {
+            return Err("Incoming port must be 0 (default) or at least 1024".to_owned());
         }
         for (name, text) in [
             ("Active downloads", &self.active_downloads),
@@ -434,6 +446,12 @@ impl ConfigForm {
         }
         set_bool(&mut doc, "session", "seed_mode", self.seed_mode);
         set_bool(&mut doc, "queue", "enabled", self.queue_enabled);
+        set_number(
+            &mut doc,
+            "network",
+            "listen_port",
+            parse_number(&self.listen_port, "Incoming port", u64::from(u16::MAX))?,
+        )?;
         set_str(&mut doc, "network", "proxy_type", self.proxy_type.trim());
         set_str(&mut doc, "network", "proxy_host", self.proxy_host.trim());
         set_number(

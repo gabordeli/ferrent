@@ -469,3 +469,24 @@
 "announce failed" = "az announce elbukott"
 " ({} failed attempts)" = " ({} sikertelen kísérlet)"
 "state {}" = "állapot: {}"
+
+# --- Incoming port (Settings → Connection, status bar badge) ---
+"Incoming port (TCP+UDP)" = "Bejövő port (TCP+UDP)"
+"0 = engine default" = "0 = motor alapértelmezés"
+"Test port" = "Port tesztelése"
+"The port has not been tested yet." = "A port még nincs tesztelve."
+"Not listening: the daemon could not bind the port." = "Nem figyel: a daemon nem tudta lekötni a portot."
+"Listening on :{} and peers connect from outside." = "Figyel a(z) :{} porton, és érkeznek kívülről peer kapcsolatok."
+"Listening on :{}, but no peer has dialled in yet; check the router forward." = "Figyel a(z) :{} porton, de még senki nem csatlakozott kívülről; ellenőrizd a router portforwardját."
+"Incoming port: unknown" = "Bejövő port: ismeretlen"
+"Incoming port: the daemon is not listening" = "Bejövő port: a daemon nem figyel"
+"Incoming port: peers connect from outside" = "Bejövő port: kívülről jönnek peer kapcsolatok"
+"Incoming port: no inbound peer yet, check the router forward" = "Bejövő port: még nincs kívülről jövő peer, ellenőrizd a router portforwardját"
+"Announce now" = "Announce most"
+"A stuck tracker retries only after its backoff; this asks all of them now." = "A beragadt tracker csak a backoff után próbálkozik; ez most mindet megkérdezi."
+"Announce sent to every tracker" = "Announce elküldve minden trackernek"
+
+# --- ferrent-cli net / trackers --announce ---
+"Incoming port: what the daemon listens on and whether peers dial in" = "Bejövő port: melyiken figyel a daemon, és jönnek-e kívülről peer kapcsolatok"
+"Run the self-test (TCP probe) as well" = "Futtassa az öntesztet (TCP-próba) is"
+"Announce to every tracker now instead of waiting for the interval" = "Azonnali announce minden trackerre, az intervallum kivárása helyett"

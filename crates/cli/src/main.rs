@@ -10,16 +10,17 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use ferrent_protocol::client::AuthClient;
 use ferrent_protocol::v1::{
     AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest,
-    DeleteLabelRequest, GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest,
-    GetHookStatusRequest, GetNotificationStatusRequest, GetRssStatusRequest, GetStatsRequest,
-    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentRequest,
-    GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest, ImportStateResponse, Label,
-    ListLabelsRequest, ListTorrentsRequest, MoveTorrentRequest, PauseTorrentRequest,
-    PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest, RefreshBlocklistRequest,
-    RemoveTorrentRequest, RemoveTrackerRequest, RenameTorrentFileRequest, ResumeTorrentRequest,
-    ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest,
-    SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
-    SetWebSeedsRequest, SortField, UpdateLabelRequest, WatchRequest,
+    DeleteLabelRequest, ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest,
+    GetDisksRequest, GetHookStatusRequest, GetNotificationStatusRequest, GetRssStatusRequest,
+    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
+    GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest,
+    ImportStateResponse, Label, ListLabelsRequest, ListTorrentsRequest, MoveTorrentRequest,
+    PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest,
+    RefreshBlocklistRequest, RemoveTorrentRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
+    ResumeTorrentRequest, ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest,
+    SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
+    SetTorrentLimitsRequest, SetWebSeedsRequest, SortField, TestListenPortRequest,
+    UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -205,6 +206,15 @@ enum Command {
         /// Remove this announce URL before listing.
         #[arg(long)]
         remove: Option<String>,
+        /// Announce to every tracker now instead of waiting for the interval.
+        #[arg(long)]
+        announce: bool,
+    },
+    /// Incoming port: what the daemon listens on and whether peers dial in.
+    Net {
+        /// Run the self-test (TCP probe) as well.
+        #[arg(long)]
+        test: bool,
     },
     /// List the web seeds of one torrent; `--set` replaces the list.
     #[command(name = "webseeds", visible_alias = "web-seeds")]
@@ -1114,7 +1124,12 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 output::print_files(&files);
             }
         }
-        Command::Trackers { id, add, remove } => {
+        Command::Trackers {
+            id,
+            add,
+            remove,
+            announce,
+        } => {
             if let Some(url) = add {
                 client.add_tracker(AddTrackerRequest { id, url }).await?;
             }
@@ -1122,6 +1137,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 client
                     .remove_tracker(RemoveTrackerRequest { id, url })
                     .await?;
+            }
+            if announce {
+                client.force_announce(ForceAnnounceRequest { id }).await?;
             }
             let trackers = client
                 .get_torrent_trackers(GetTorrentTrackersRequest { id })
@@ -1132,6 +1150,70 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 output::print_json(&output::trackers_json(&trackers));
             } else {
                 output::print_trackers(&trackers);
+            }
+        }
+        Command::Net { test } => {
+            let status = client.get_status(GetStatusRequest {}).await?.into_inner();
+            let probe = if test {
+                Some(
+                    client
+                        .test_listen_port(TestListenPortRequest {})
+                        .await?
+                        .into_inner(),
+                )
+            } else {
+                None
+            };
+            let listening = probe
+                .as_ref()
+                .map_or(status.listen_port > 0, |probe| probe.listening);
+            let inbound = probe
+                .as_ref()
+                .map_or(status.has_incoming_connections, |probe| probe.incoming_seen);
+            if json {
+                let mut value = json!({
+                    "listen_port": status.listen_port,
+                    "configured_listen_port": status.configured_listen_port,
+                    "listening": listening,
+                    "has_incoming_connections": inbound,
+                });
+                if let Some(probe) = &probe {
+                    value["detail"] = json!(probe.detail);
+                }
+                output::print_json(&value);
+            } else {
+                let port = if status.listen_port > 0 {
+                    format!(":{}", status.listen_port)
+                } else {
+                    "—".to_owned()
+                };
+                println!("{:<12}{}", "port:", port);
+                println!(
+                    "{:<12}{}",
+                    "configured:",
+                    if status.configured_listen_port > 0 {
+                        status.configured_listen_port.to_string()
+                    } else {
+                        "0 (engine default)".to_owned()
+                    }
+                );
+                println!(
+                    "{:<12}{}",
+                    "listening:",
+                    if listening { "yes" } else { "no" }
+                );
+                println!(
+                    "{:<12}{}",
+                    "inbound:",
+                    if inbound {
+                        "yes (a peer connected from outside)"
+                    } else {
+                        "none yet (check the router forward)"
+                    }
+                );
+                if let Some(probe) = &probe {
+                    println!("{:<12}{}", "test:", probe.detail);
+                }
             }
         }
         Command::WebSeeds { id, set } => {

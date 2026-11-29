@@ -170,6 +170,12 @@ enum Message {
     WebSeedsLoaded(Result<Vec<String>, String>),
     WebSeedsSaved(Result<Vec<String>, String>),
     TrackersEdited(Result<(), String>),
+    /// Ask every tracker of the active torrent to announce now.
+    TrackersAnnounce,
+    TrackersAnnounced(Result<(), String>),
+    /// Run the daemon's incoming-port self-test.
+    SettingsTestPort,
+    SettingsPortTested(Result<connection::PortTest, String>),
     StatsLoaded(Result<connection::StatsSnapshot, String>),
     PageLoaded {
         request: u64,
@@ -185,6 +191,8 @@ enum Message {
     Table(TableMessage),
     /// The status bar's clock: open Settings on the scheduler grid.
     OpenScheduler,
+    /// The status bar's port badge: open Settings on the connection tab.
+    OpenConnection,
     /// One entry of the floating row menu was chosen.
     MenuPick(MenuAction),
     Refresh,
@@ -510,6 +518,8 @@ struct App {
     webseed_draft: String,
     web_seeds: Vec<String>,
     stats: Option<connection::StatsSnapshot>,
+    /// Result of the last incoming-port self-test, shown on the connection tab.
+    port_test: Option<connection::PortTest>,
     /// Download/upload pairs from the last five minutes, one per poll.
     rate_history: std::collections::VecDeque<(f32, f32)>,
     activity: ActivityLog,
@@ -623,6 +633,7 @@ impl Default for App {
             webseed_draft: String::new(),
             web_seeds: Vec::new(),
             stats: None,
+            port_test: None,
             rate_history: std::collections::VecDeque::new(),
             activity: ActivityLog::new(),
             modifiers: Modifiers::empty(),
@@ -928,6 +939,25 @@ impl App {
                 }
                 self.load_details()
             }
+            Message::TrackersAnnounce => self.trackers_announce(),
+            Message::TrackersAnnounced(result) => {
+                match result {
+                    Ok(()) => self.set_notice(i18n::t("Announce sent to every tracker")),
+                    Err(error) => self.set_notice(error),
+                }
+                self.load_details()
+            }
+            Message::SettingsTestPort => self.test_listen_port(),
+            Message::SettingsPortTested(result) => {
+                match result {
+                    Ok(test) => self.port_test = Some(test),
+                    Err(error) => {
+                        self.port_test = None;
+                        self.set_notice(error);
+                    }
+                }
+                Task::none()
+            }
             Message::StatsLoaded(result) => {
                 match result {
                     Ok(stats) => self.stats = Some(stats),
@@ -1097,6 +1127,10 @@ impl App {
             Message::OpenSettings => self.open_settings(),
             Message::OpenScheduler => {
                 self.settings.tab = Tab::Scheduler;
+                self.open_settings()
+            }
+            Message::OpenConnection => {
+                self.settings.tab = Tab::Connection;
                 self.open_settings()
             }
             Message::OpenStorage => {
@@ -2830,6 +2864,32 @@ impl App {
         )
     }
 
+    /// Asks the daemon to announce for the details torrent right away.
+    fn trackers_announce(&mut self) -> Task<Message> {
+        let Some(id) = self.details_for else {
+            return Task::none();
+        };
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        Task::perform(
+            async move { connection::force_announce(&client, id).await },
+            Message::TrackersAnnounced,
+        )
+    }
+
+    /// Runs the daemon's connection self-test.
+    fn test_listen_port(&mut self) -> Task<Message> {
+        let Some(client) = self.client.clone() else {
+            self.set_notice(i18n::t("Not connected"));
+            return Task::none();
+        };
+        Task::perform(
+            async move { connection::test_listen_port(&client).await },
+            Message::SettingsPortTested,
+        )
+    }
+
     /// Flips one per-torrent engine flag and refreshes the row.
     fn toggle_flag(&mut self, id: u64, flag: Flag, on: bool) -> Task<Message> {
         let Some(client) = self.client.clone() else {
@@ -3838,10 +3898,10 @@ impl App {
                 &self.settings,
                 form,
                 field,
-                if field == ConfigField::Bind {
-                    i18n::t("127.0.0.1:50051 (default)")
-                } else {
-                    i18n::t("daemon default")
+                match field {
+                    ConfigField::Bind => i18n::t("127.0.0.1:50051 (default)"),
+                    ConfigField::ListenPort => i18n::t("0 = engine default"),
+                    _ => i18n::t("daemon default"),
                 },
             )
         };
@@ -3849,7 +3909,17 @@ impl App {
             field(ConfigField::DataDir),
             field(ConfigField::DownloadDir),
             field(ConfigField::Bind),
-            field(ConfigField::TokenFile),
+            field(ConfigField::ListenPort),
+            row![
+                action_button(
+                    i18n::t("Test port"),
+                    Message::SettingsTestPort,
+                    self.client.is_some(),
+                ),
+                port_test_line(self.port_test.as_ref()),
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
             text(i18n::t("Network")).size(12).color(theme::text()),
             field(ConfigField::ProxyType),
             row![field(ConfigField::ProxyHost), field(ConfigField::ProxyPort),].spacing(10),
@@ -7253,6 +7323,21 @@ impl App {
         }
 
         column![
+            row![
+                action_button(
+                    i18n::t("Announce now"),
+                    Message::TrackersAnnounce,
+                    self.details_for.is_some(),
+                ),
+                text(i18n::t(
+                    "A stuck tracker retries only after its backoff; this asks all of them now."
+                ))
+                .size(10)
+                .color(theme::text_muted())
+                .width(Length::Fill),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
             list,
             row![
                 text_input("https://tracker.example/announce", &self.tracker_draft)
@@ -7443,6 +7528,7 @@ impl App {
                 text(i18n::t_fmt("{} torrents", &[&total.to_string()]))
                     .size(11)
                     .color(theme::text_secondary()),
+                port_badge(self.server_status.as_ref()),
                 scheduler_icon(self.server_status.as_ref()),
             ]
             .spacing(14)
@@ -7474,6 +7560,79 @@ fn import_visible(status: Option<&ServerStatus>) -> bool {
 }
 
 /// The scheduler's state as a coloured clock; clicking it opens the grid.
+/// One-line verdict of the incoming-port self-test on the connection tab.
+fn port_test_line(test: Option<&connection::PortTest>) -> Element<'static, Message> {
+    let (label, color) = match test {
+        None => (
+            i18n::t("The port has not been tested yet.").to_owned(),
+            theme::text_muted(),
+        ),
+        Some(test) if !test.listening => (
+            i18n::t("Not listening: the daemon could not bind the port.").to_owned(),
+            theme::error(),
+        ),
+        Some(test) if test.incoming_seen => (
+            i18n::t_fmt(
+                "Listening on :{} and peers connect from outside.",
+                &[&test.listen_port.to_string()],
+            ),
+            theme::success(),
+        ),
+        Some(test) => (
+            i18n::t_fmt(
+                "Listening on :{}, but no peer has dialled in yet; check the router forward.",
+                &[&test.listen_port.to_string()],
+            ),
+            theme::paused(),
+        ),
+    };
+    text(label).size(10).color(color).into()
+}
+
+/// The status bar's incoming-port badge: colour is the reachability verdict.
+fn port_badge(status: Option<&ServerStatus>) -> Element<'static, Message> {
+    let (color, hint) = match status {
+        None => (theme::text_muted(), i18n::t("Incoming port: unknown")),
+        Some(status) if status.listen_port == 0 => (
+            theme::error(),
+            i18n::t("Incoming port: the daemon is not listening"),
+        ),
+        Some(status) if status.has_incoming_connections => (
+            theme::success(),
+            i18n::t("Incoming port: peers connect from outside"),
+        ),
+        Some(_) => (
+            theme::paused(),
+            i18n::t("Incoming port: no inbound peer yet, check the router forward"),
+        ),
+    };
+    let label = match status {
+        Some(status) if status.listen_port > 0 => format!(":{}", status.listen_port),
+        _ => ":—".to_owned(),
+    };
+    button(
+        tooltip(
+            row![
+                text("●").size(9).color(color),
+                text(label).size(11).color(theme::text_secondary()),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+            text(hint).size(11).color(theme::text()),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
+        .style(tooltip_style),
+    )
+    .on_press(Message::OpenConnection)
+    .padding([2, 4])
+    .style(|_theme: &iced::Theme, _status| button::Style {
+        background: Some(Color::TRANSPARENT.into()),
+        ..button::Style::default()
+    })
+    .into()
+}
+
 fn scheduler_icon(status: Option<&ServerStatus>) -> Element<'_, Message> {
     let level = status
         .map(|status| status.scheduler_level.to_lowercase())

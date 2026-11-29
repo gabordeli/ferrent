@@ -7,16 +7,16 @@ use ferrent_protocol::client::{AuthClient, connect as protocol_connect};
 use ferrent_protocol::tls::fingerprint_from_pem;
 use ferrent_protocol::v1::{
     AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest, DeleteLabelRequest,
-    GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest, GetHookStatusRequest,
-    GetNotificationStatusRequest, GetRssStatusRequest, GetStatsRequest, GetStatusRequest,
-    GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest, GetWebSeedsRequest,
-    ImportPreviewRequest, ImportStateRequest, ImportStateResponse, ImportTorrentEntry, Label,
-    LabelEntry, ListLabelsRequest, ListTorrentsRequest, PreviewRssFeedRequest,
-    RecheckTorrentRequest, RefreshBlocklistRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
-    RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest,
-    SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
-    SetWebSeedsRequest, SortField, Torrent, TorrentFile, TorrentPeer, TorrentTracker,
-    UpdateLabelRequest,
+    ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest,
+    GetHookStatusRequest, GetNotificationStatusRequest, GetRssStatusRequest, GetStatsRequest,
+    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest,
+    GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, ImportStateResponse,
+    ImportTorrentEntry, Label, LabelEntry, ListLabelsRequest, ListTorrentsRequest,
+    PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest,
+    SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
+    SetTorrentLabelRequest, SetWebSeedsRequest, SortField, TestListenPortRequest, Torrent,
+    TorrentFile, TorrentPeer, TorrentTracker, UpdateLabelRequest,
 };
 
 use crate::config::ServerProfile;
@@ -98,6 +98,22 @@ pub struct ServerStatus {
     pub scheduler_next_unix: i64,
     /// Whether the daemon platform is tested for the Deluge import.
     pub import_enabled: bool,
+    /// The incoming peer port the session really bound; `0` when not listening.
+    pub listen_port: u32,
+    /// Whether a peer has connected from the outside since the session started.
+    pub has_incoming_connections: bool,
+    /// Configured incoming port; `0` means the engine default.
+    pub configured_listen_port: u32,
+}
+
+/// Result of the daemon's connection self-test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortTest {
+    pub listen_port: u32,
+    pub listening: bool,
+    pub incoming_seen: bool,
+    pub configured_port: u32,
+    pub detail: String,
 }
 
 /// Reads the CA certificate and returns its SHA-256 fingerprint.
@@ -165,7 +181,37 @@ pub async fn status(client: &AuthClient) -> Result<ServerStatus, String> {
         scheduler_level: response.scheduler_level,
         scheduler_next_unix: response.scheduler_next_unix,
         import_enabled: response.import_enabled,
+        listen_port: response.listen_port,
+        has_incoming_connections: response.has_incoming_connections,
+        configured_listen_port: response.configured_listen_port,
     })
+}
+
+/// Runs the daemon's connection self-test.
+pub async fn test_listen_port(client: &AuthClient) -> Result<PortTest, String> {
+    let mut client = client.clone();
+    let response = client
+        .test_listen_port(TestListenPortRequest {})
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(PortTest {
+        listen_port: response.listen_port,
+        listening: response.listening,
+        incoming_seen: response.incoming_seen,
+        configured_port: response.configured_port,
+        detail: response.detail,
+    })
+}
+
+/// Asks the daemon to announce to every tracker now.
+pub async fn force_announce(client: &AuthClient, id: u64) -> Result<(), String> {
+    let mut client = client.clone();
+    client
+        .force_announce(ForceAnnounceRequest { id })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
+    Ok(())
 }
 
 /// Connects and validates one profile; used by the server manager.
