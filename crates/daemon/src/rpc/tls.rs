@@ -17,11 +17,24 @@ pub struct TlsMaterial {
 }
 
 impl TlsMaterial {
-    /// Generates a fresh self-signed certificate for localhost.
+    /// Generates a fresh self-signed certificate for the local names.
     pub fn generate() -> io::Result<Self> {
-        let certified =
-            generate_simple_self_signed(vec!["localhost".to_owned(), "ferrent.local".to_owned()])
-                .map_err(|error| io::Error::other(error.to_string()))?;
+        Self::generate_named(&[])
+    }
+
+    /// Generates a fresh self-signed certificate for the local names plus
+    /// `extra`. A non-loopback bind needs its address here: the clients check
+    /// the host (or IP) they dial against the subject alternative names.
+    pub fn generate_named(extra: &[String]) -> io::Result<Self> {
+        let mut subjects = vec!["localhost".to_owned(), "ferrent.local".to_owned()];
+        for name in extra {
+            let name = name.trim();
+            if !name.is_empty() && !subjects.iter().any(|known| known == name) {
+                subjects.push(name.to_owned());
+            }
+        }
+        let certified = generate_simple_self_signed(subjects)
+            .map_err(|error| io::Error::other(error.to_string()))?;
 
         let cert_pem = certified.cert.pem();
         let key_pem = certified.signing_key.serialize_pem();
@@ -35,8 +48,15 @@ impl TlsMaterial {
     }
 
     /// Loads the certificate/key from `dir`, generating and persisting a pair on
-    /// first use. The private key is written with mode 0600 on Unix.
+    /// first use. An existing certificate is reused as it is; delete it to pick
+    /// up a new subject set (and expect the fingerprint to change).
     pub fn load_or_generate(dir: &Path) -> io::Result<Self> {
+        Self::load_or_generate_named(dir, &[])
+    }
+
+    /// Like [`Self::load_or_generate`], with `extra` subject names for a
+    /// certificate generated on this run.
+    pub fn load_or_generate_named(dir: &Path, extra: &[String]) -> io::Result<Self> {
         let cert_path = dir.join("tls-cert.pem");
         let key_path = dir.join("tls-key.pem");
         let fingerprint_path = dir.join("tls-fingerprint.txt");
@@ -56,12 +76,28 @@ impl TlsMaterial {
             });
         }
 
-        let material = Self::generate()?;
+        let material = Self::generate_named(extra)?;
         fs::create_dir_all(dir)?;
         fs::write(&cert_path, &material.cert_pem)?;
         ferrent_platform::write_secret(&key_path, material.key_pem.as_bytes())?;
         fs::write(&fingerprint_path, &material.fingerprint)?;
         Ok(material)
+    }
+}
+
+/// The subject names a certificate needs for `bind`: its host part when that
+/// is a concrete address. Loopback and wildcard binds are covered by the
+/// default `localhost`, so they add nothing.
+#[must_use]
+pub fn bind_subjects(bind: &str) -> Vec<String> {
+    let host = match bind.rsplit_once(':') {
+        Some((host, _)) => host,
+        None => bind,
+    };
+    let host = host.trim().trim_matches(['[', ']']);
+    match host {
+        "" | "127.0.0.1" | "::1" | "0.0.0.0" | "::" => Vec::new(),
+        other => vec![other.to_owned()],
     }
 }
 
@@ -84,4 +120,30 @@ fn fingerprint(der: &[u8]) -> String {
         write!(output, "{byte:02x}").expect("write to String");
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_subjects;
+
+    #[test]
+    fn loopback_and_wildcard_binds_need_no_extra_subject() {
+        for bind in [
+            "127.0.0.1:50051",
+            "[::1]:50051",
+            "0.0.0.0:50051",
+            "[::]:50051",
+        ] {
+            assert!(bind_subjects(bind).is_empty(), "{bind}");
+        }
+    }
+
+    #[test]
+    fn a_concrete_address_lands_in_the_certificate() {
+        assert_eq!(
+            bind_subjects("192.168.2.27:50051"),
+            vec!["192.168.2.27".to_owned()]
+        );
+        assert_eq!(bind_subjects("[fd00::1]:50051"), vec!["fd00::1".to_owned()]);
+    }
 }

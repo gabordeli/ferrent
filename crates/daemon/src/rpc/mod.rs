@@ -58,7 +58,7 @@ use crate::persist::{self, PersistedTorrent};
 use crate::state::{StateMirror, TorrentQuery, TorrentSort, run_mirror, state_code};
 use crate::store::StateStore;
 
-pub use tls::TlsMaterial;
+pub use tls::{TlsMaterial, bind_subjects};
 
 /// Bearer-token authentication.
 #[derive(Clone)]
