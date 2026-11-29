@@ -72,7 +72,14 @@ A fejlesztői build kimehet a .27 szerverre és a laptopra anélkül, hogy tag,
 ./packaging/debian/dev-deploy.sh all      # mindkettő
 ./packaging/debian/dev-deploy.sh status   # mi fut most a szerveren
 ./packaging/debian/dev-deploy.sh rollback # vissza a csomagolt /usr/bin/ferrentd-re
+./packaging/debian/laptop-update.sh       # a laptopon: pull + build + .deb telepítés + GUI restart
 ```
+
+- A `laptop-update.sh` a **legfrissebb main** kipróbálására való: a csomagot
+  `1.0.0~rc3+dev.<időbélyeg>-1` verzióval építi (a kiadás fölé sorol, de a
+  következő kiadás alá), így `dpkg`/`apt` követi; `--gui-only` a daemon/CLI
+  csomag nélkül, `--pause` a terminál nyitva tartásával (a menübejegyzés ezt
+  használja).
 
 - A build a `debian:12` konténerben fut (`FERRENT_SKIP_GUI=1`, statikus
   libtorrent), mert a .27 glibc 2.36-os: a laptopon (trixie, 2.41) épült
