@@ -1,17 +1,17 @@
 Package: ferrent
-Version: 1.0.0~rc3-1
+Version: 1.0.0~rc4-1
 Architecture: amd64
 Maintainer: Gabor Deli <gabor.deli@gmail.com>
-Installed-Size: 171649
+Installed-Size: 171668
 Depends: adduser, init-system-helpers, libc6 (>= 2.34), libssl3 (>= 3.0.0), libstdc++6 (>= 12)
 Breaks: ferrentd (<= 0.1.2-1)
 Replaces: ferrentd (<= 0.1.2-1)
 Provides: ferrentd
-Filename: pool/main/f/ferrent/ferrent_1.0.0.rc3-1_amd64.deb
-Size: 28178296
-MD5sum: ec25ab59331af750b7649dc83c341af6
-SHA1: 95d00ecb1c0009b0d71fd80e9155dcc039d597f0
-SHA256: 72d205fafd0d8cc53964167ae729906c2dbf946508f490e0be4388d7ec135e1b
+Filename: pool/main/f/ferrent/ferrent_1.0.0.rc4-1_amd64.deb
+Size: 28170488
+MD5sum: 1465a0f1aa998ba4ff3252244386b70e
+SHA1: d1e2aecb8c50eba61687d10900291493c3da6c8d
+SHA256: fbf092722a2e7bd97a57d9934f53c038f96f779ad2a2d91fd4c949654b34879c
 Section: net
 Priority: optional
 Homepage: https://cirice-gitlab.ddns.net/gabor/ferrent
@@ -20,17 +20,17 @@ Description: Headless Ferrent BitTorrent daemon
  restart.
 
 Package: ferrent-gui
-Version: 1.0.0~rc3-1
+Version: 1.0.0~rc4-1
 Architecture: amd64
 Maintainer: Gabor Deli <gabor.deli@gmail.com>
-Installed-Size: 180499
+Installed-Size: 180509
 Depends: libc6 (>= 2.35), libglib2.0-0 (>= 2.12.0), libgtk-3-0 (>= 3.19.12), libssl3 (>= 3.0.0)
 Recommends: ferrent
-Filename: pool/main/f/ferrent-gui/ferrent-gui_1.0.0.rc3-1_amd64.deb
-Size: 27858092
-MD5sum: d89ea8fd21d0899d005ce80c52e19e3e
-SHA1: 2970229d3ae25d1472ff4215a1c5c2ae340e037d
-SHA256: ab4495c31363985c25c5fdf67a8121a5aae6c831bf1ef5349d88ab191fda8cff
+Filename: pool/main/f/ferrent-gui/ferrent-gui_1.0.0.rc4-1_amd64.deb
+Size: 27861084
+MD5sum: 30a22dacf6aff36c79b143358038758e
+SHA1: 5d17d7633ecb3a62e06492463385d99b75f2c013
+SHA256: 72771460b85f3523e0d16e9c46e28c4d6d3b2efc7e25f1324b90dd8dfe2d1da6
 Section: net
 Priority: optional
 Homepage: https://cirice-gitlab.ddns.net/gabor/ferrent
