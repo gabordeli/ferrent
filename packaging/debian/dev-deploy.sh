@@ -148,8 +148,14 @@ exit 1'
 }
 
 # A restart can re-activate torrents that were paused; put exactly those back.
+# An empty record means the pre-state was unreadable (daemon down, cert gone):
+# there is nothing to compare against, so the restart stands on its own.
 restore_pause() {
     local before=$1 after missing
+    if [ -z "$before" ]; then
+        log "no pause record; the restart's own state stands"
+        return
+    fi
     after=$(snapshot | paused_ids)
     missing=$(comm -23 <(printf '%s\n' $before | sort) <(printf '%s\n' $after | sort))
     if [ -z "$missing" ]; then
@@ -165,12 +171,19 @@ restore_pause() {
 do_server() {
     do_build
 
+    # The daemon may be stopped (or mid-migration) when the new build lands:
+    # then there is no state to read, and the deploy must still go through.
     local snap before
-    snap=$(snapshot)
-    log "state before"
-    printf '%s' "$snap" | summarize
-    before=$(printf '%s' "$snap" | paused_ids)
-    log "$(wc -w <<<"$before") paused torrent(s) recorded"
+    if snap=$(snapshot 2>/dev/null) && [ -n "$snap" ]; then
+        log "state before"
+        printf '%s' "$snap" | summarize
+        before=$(printf '%s' "$snap" | paused_ids)
+        log "$(wc -w <<<"$before") paused torrent(s) recorded"
+    else
+        snap=""
+        before=""
+        log "state unavailable (daemon down or certificate missing); continuing"
+    fi
 
     ssh -o BatchMode=yes "$host" 'install -d -m755 /usr/local/lib/ferrent-dev'
     scp -q "$dist/ferrentd" "$dist/ferrent-cli" "$dist/stamp" \
