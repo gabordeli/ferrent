@@ -7105,6 +7105,17 @@ impl App {
                     },
                     dim,
                 )],
+                // A storage failure is the difference between "the swarm is
+                // slow" and "this disk cannot be written"; say it in red.
+                if torrent.error.is_empty() {
+                    Element::<Message>::from(text(""))
+                } else {
+                    Element::<Message>::from(
+                        text(i18n::t_fmt("Error: {}", &[torrent.error.as_str()]))
+                            .size(12)
+                            .color(theme::error()),
+                    )
+                },
                 if torrent.pause_reasons == 0 {
                     Element::<Message>::from(text(""))
                 } else {
@@ -7115,15 +7126,6 @@ impl App {
                         ))
                         .size(11)
                         .color(theme::text_secondary()),
-                    )
-                },
-                if torrent.error.is_empty() {
-                    Element::<Message>::from(text(""))
-                } else {
-                    Element::<Message>::from(
-                        text(format!("Error: {}", torrent.error))
-                            .size(12)
-                            .color(theme::error()),
                     )
                 },
             ]

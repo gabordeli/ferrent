@@ -861,7 +861,26 @@ fn run_worker(
         }
 
         for event in session.pin_mut().poll_events() {
-            if let Some(event) = convert_event(event) {
+            let mut converted = convert_event(event);
+            // The storage message lives on the status, not on the state event;
+            // without it the row would just read "libtorrent error".
+            if let Some(EngineEvent::StateChanged {
+                id,
+                state: TorrentState::Error(_),
+            }) = &converted
+            {
+                let message = session.status(*id).error.to_string();
+                let message = if message.is_empty() {
+                    "libtorrent error".to_owned()
+                } else {
+                    message
+                };
+                converted = Some(EngineEvent::StateChanged {
+                    id: *id,
+                    state: TorrentState::Error(message),
+                });
+            }
+            if let Some(event) = converted {
                 if let EngineEvent::Finished { id } = &event {
                     if !finished.insert(*id) {
                         continue;

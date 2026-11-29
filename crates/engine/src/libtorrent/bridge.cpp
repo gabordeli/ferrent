@@ -76,6 +76,13 @@ int clamp_rate(uint64_t value) {
         std::min<uint64_t>(value, static_cast<uint64_t>(std::numeric_limits<int>::max())));
 }
 
+/// A storage failure with the progress it arrived at, so finishing the write
+/// later clears it without another alert.
+struct WriteError {
+    std::string message;
+    float progress;
+};
+
 int32_t map_state_t(lt::torrent_status::state_t state) {
     switch (state) {
     case lt::torrent_status::checking_files:
@@ -110,6 +117,10 @@ struct Session::Impl {
     std::map<lt::sha1_hash, uint64_t> ids;
     std::map<uint64_t, std::vector<char>> resume_data;
     std::set<uint64_t> moving;
+    // The last storage failure per torrent. libtorrent keeps a torrent
+    // "downloading" at 0 % when it cannot write a piece, so without this the
+    // client looks like a dead swarm instead of a broken disk or permission.
+    std::map<uint64_t, WriteError> write_errors;
     std::vector<std::string> default_trackers;
     bool seed_mode;
     uint64_t next_id = 1;
@@ -195,6 +206,10 @@ struct Session::Impl {
                               ? remaining / status.download_payload_rate
                               : -1;
         out.error = status.errc ? rust::String(status.errc.message()) : rust::String();
+        auto write_error = write_errors.find(id);
+        if (write_error != write_errors.end()) {
+            out.error = rust::String(write_error->second.message);
+        }
         out.queue_position = static_cast<int>(status.queue_position);
         out.sequential = handle.is_sequential_download();
         out.super_seeding = handle.super_seeding();
@@ -788,6 +803,7 @@ rust::Vec<FfiEvent> Session::poll_events() {
             }
         } else if (auto *finished = lt::alert_cast<lt::torrent_finished_alert>(alert)) {
             if (auto id = impl_->id_for(finished->handle)) {
+                impl_->write_errors.erase(*id);
                 events.push_back(
                     FfiEvent{kEventStateChanged, *id, kSeeding, 1.0f, 0, 0, -1, 0, 0});
                 events.push_back(
@@ -808,11 +824,36 @@ rust::Vec<FfiEvent> Session::poll_events() {
             if (auto id = impl_->id_for(failed->handle)) {
                 impl_->moving.erase(*id);
                 impl_->last_error = failed->error.message();
+                auto status = failed->handle.status();
+                impl_->write_errors[*id] = WriteError{
+                    "move failed: " + failed->error.message(), status.progress};
+                events.push_back(
+                    FfiEvent{kEventStateChanged, *id, kError, 0.0f, 0, 0, -1, 0, 0});
+            }
+        } else if (auto *file = lt::alert_cast<lt::file_error_alert>(alert)) {
+            // The write failure that otherwise hides behind a 0 % download.
+            if (auto id = impl_->id_for(file->handle)) {
+                auto status = file->handle.status();
+                std::string message = file->error.message();
+                if (file->filename() != nullptr && *file->filename() != '\0') {
+                    message += " (";
+                    message += file->filename();
+                    message += ")";
+                }
+                impl_->write_errors[*id] = WriteError{message, status.progress};
                 events.push_back(
                     FfiEvent{kEventStateChanged, *id, kError, 0.0f, 0, 0, -1, 0, 0});
             }
         } else if (auto *error = lt::alert_cast<lt::torrent_error_alert>(alert)) {
             if (auto id = impl_->id_for(error->handle)) {
+                auto status = error->handle.status();
+                std::string message = error->error.message();
+                if (error->filename() != nullptr && *error->filename() != '\0') {
+                    message += " (";
+                    message += error->filename();
+                    message += ")";
+                }
+                impl_->write_errors[*id] = WriteError{message, status.progress};
                 events.push_back(
                     FfiEvent{kEventStateChanged, *id, kError, 0.0f, 0, 0, -1, 0, 0});
             }
@@ -824,6 +865,23 @@ rust::Vec<FfiEvent> Session::poll_events() {
         } else if (auto *updates = lt::alert_cast<lt::state_update_alert>(alert)) {
             for (auto const &status : updates->status) {
                 if (auto id = impl_->id_for(status.handle)) {
+                    // Writing works again once the torrent advanced past the
+                    // point where the storage error arrived.
+                    auto failed_at = impl_->write_errors.find(*id);
+                    if (failed_at != impl_->write_errors.end() &&
+                        status.progress > failed_at->second.progress + 1e-4f) {
+                        impl_->write_errors.erase(failed_at);
+                        // The error state was ours; report the real one so the
+                        // client leaves the red row behind.
+                        events.push_back(FfiEvent{kEventStateChanged, *id,
+                                                  map_state_t(status.state),
+                                                  status.progress,
+                                                  static_cast<uint64_t>(
+                                                      std::max(status.download_rate, 0)),
+                                                  static_cast<uint64_t>(
+                                                      std::max(status.upload_rate, 0)),
+                                                  static_cast<int>(status.queue_position), 0, 0});
+                    }
                     events.push_back(FfiEvent{
                         kEventProgress, *id, map_status(status), status.progress,
                         static_cast<uint64_t>(std::max(status.download_rate, 0)),

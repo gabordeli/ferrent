@@ -495,3 +495,6 @@
 "Point a torrent at another save path and re-check it there" = "Torrent átállítása másik mentési útra, majd ellenőrzés ott"
 "Existing directory that already holds the payload" = "Már létező mappa, amelyben a payload van"
 "Skip the hash check that follows the move" = "A mozgatás utáni hash-ellenőrzés kihagyása"
+
+# --- Storage error on the torrent row / details ---
+"Error: {}" = "Hiba: {}"
