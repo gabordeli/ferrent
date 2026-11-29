@@ -104,7 +104,22 @@ do_build() {
 
 # The CLI picks the connection up from FERRENT_SERVER/FERRENT_CA/FERRENT_TOKEN;
 # setting them on the remote side keeps the token out of this process' argv.
-remote() { ssh -o BatchMode=yes "$host" "export FERRENT_SERVER=https://localhost:50051 FERRENT_CA=/var/lib/ferrent/tls-cert.pem; export FERRENT_TOKEN=\$(cat /etc/ferrent/token); $*"; }
+# The daemon may bind its LAN address (the shipped .27 config does), so the API
+# host comes from the ssh target and localhost is only the fallback.
+api_host=${host#*@}
+api_servers="https://$api_host:50051 https://localhost:50051"
+remote() {
+    ssh -o BatchMode=yes "$host" "
+        export FERRENT_CA=/var/lib/ferrent/tls-cert.pem
+        export FERRENT_TOKEN=\$(cat /etc/ferrent/token)
+        for s in $api_servers; do
+            if FERRENT_SERVER=\$s ferrent-cli list --limit 1 --json >/dev/null 2>&1; then
+                export FERRENT_SERVER=\$s
+                break
+            fi
+        done
+        $*"
+}
 
 # One snapshot of the whole list drives both the counters and the pause set: it
 # works against the packaged rc1 CLI too, which has no `status` subcommand yet.
@@ -131,20 +146,22 @@ print(" ".join(str(t["id"]) for t in d["torrents"] if t["state"] == "paused"))
 
 wait_ready() {
     log "waiting for the daemon to answer"
-    ssh -o BatchMode=yes "$host" '
-for _ in $(seq 1 90); do
+    ssh -o BatchMode=yes "$host" "
+for _ in \$(seq 1 90); do
     if systemctl is-active --quiet ferrentd; then
-        if FERRENT_SERVER=https://localhost:50051 \
-           FERRENT_CA=/var/lib/ferrent/tls-cert.pem \
-           FERRENT_TOKEN=$(cat /etc/ferrent/token) \
-           ferrent-cli list --limit 1 --json >/dev/null 2>&1; then
-            exit 0
-        fi
+        for s in $api_servers; do
+            if FERRENT_SERVER=\$s \
+               FERRENT_CA=/var/lib/ferrent/tls-cert.pem \
+               FERRENT_TOKEN=\$(cat /etc/ferrent/token) \
+               ferrent-cli list --limit 1 --json >/dev/null 2>&1; then
+                exit 0
+            fi
+        done
     fi
     sleep 2
 done
 systemctl status --no-pager --lines=20 ferrentd >&2 || true
-exit 1'
+exit 1"
 }
 
 # A restart can re-activate torrents that were paused; put exactly those back.
