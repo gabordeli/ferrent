@@ -73,6 +73,11 @@ pub(crate) mod ffi {
         peers: i32,
     }
 
+    struct FfiNetworkStatus {
+        listen_port: u16,
+        has_incoming_connections: bool,
+    }
+
     unsafe extern "C++" {
         include!("ferrent-engine/src/libtorrent/bridge.h");
 
@@ -149,6 +154,8 @@ pub(crate) mod ffi {
         fn set_file_priorities(self: Pin<&mut Session>, id: u64, priorities: &[i32]) -> bool;
         fn peers(self: &Session, id: u64) -> Vec<FfiPeer>;
         fn trackers(self: &Session, id: u64) -> Vec<FfiTracker>;
+        fn force_announce(self: Pin<&mut Session>, id: u64) -> bool;
+        fn network_status(self: &Session) -> FfiNetworkStatus;
         fn poll_events(self: Pin<&mut Session>) -> Vec<FfiEvent>;
         fn request_updates(self: Pin<&mut Session>);
         fn set_settings(

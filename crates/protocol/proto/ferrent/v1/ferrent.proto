@@ -18,6 +18,8 @@ service Ferrent {
   rpc ListTorrents(ListTorrentsRequest) returns (ListTorrentsResponse);
   // Returns aggregate daemon status for the server list.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+  // Checks that the incoming port listens and reports inbound peers.
+  rpc TestListenPort(TestListenPortRequest) returns (TestListenPortResponse);
   // Returns the file list of one torrent.
   rpc GetTorrentFiles(GetTorrentFilesRequest) returns (GetTorrentFilesResponse);
 
@@ -56,6 +58,8 @@ service Ferrent {
   rpc GetTorrentPeers(GetTorrentPeersRequest) returns (GetTorrentPeersResponse);
   // Returns the trackers of one torrent.
   rpc GetTorrentTrackers(GetTorrentTrackersRequest) returns (GetTorrentTrackersResponse);
+  // Announces to every tracker of the torrent now.
+  rpc ForceAnnounce(ForceAnnounceRequest) returns (ForceAnnounceResponse);
   // Streams torrent deltas to the client.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
   // Moves a torrent up or down in the download queue.
@@ -219,6 +223,34 @@ message GetStatusResponse {
   // Whether this daemon platform is tested for the Deluge import. Windows is
   // not until the VM run: the GUI hides the page, the CLI still tries.
   bool import_enabled = 21;
+  // The incoming peer port the session really bound; `0` when not listening.
+  uint32 listen_port = 22;
+  // Whether a peer has connected from the outside since the session started.
+  // True proves the port forward works; false is inconclusive on a quiet swarm.
+  bool has_incoming_connections = 23;
+  // Configured incoming port; `0` means libtorrent's default is in use.
+  uint32 configured_listen_port = 24;
+}
+
+// Request for the connection self-test.
+message TestListenPortRequest {}
+
+// Result of the connection self-test.
+//
+// The test is local: it proves the daemon listens on the port and reports
+// whether any peer ever dialled in. It cannot prove the router forward from
+// the inside, which is why `incoming_seen` is reported separately.
+message TestListenPortResponse {
+  // Port the session really listens on; `0` when it is not listening.
+  uint32 listen_port = 1;
+  // Whether a TCP connect to that port on loopback succeeded.
+  bool listening = 2;
+  // Whether a peer has connected from the outside since the session started.
+  bool incoming_seen = 3;
+  // Configured port from the daemon config; `0` means libtorrent's default.
+  uint32 configured_port = 4;
+  // One-line human-readable summary for the settings page.
+  string detail = 5;
 }
 
 // Request to add a torrent.
@@ -861,6 +893,13 @@ message GetTorrentTrackersRequest {
 message GetTorrentTrackersResponse {
   repeated TorrentTracker trackers = 1;
 }
+
+// Request for an immediate tracker announce.
+message ForceAnnounceRequest {
+  uint64 id = 1;
+}
+
+message ForceAnnounceResponse {}
 
 // Reads another client's state directory; `source` is "deluge" for now.
 message ImportPreviewRequest {

@@ -14,6 +14,7 @@
 #include <libtorrent/hex.hpp>
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
+#include <libtorrent/session_status.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/sha1_hash.hpp>
 #include <libtorrent/torrent_flags.hpp>
@@ -513,23 +514,33 @@ rust::Vec<FfiTracker> Session::trackers(uint64_t id) const {
         FfiTracker item{};
         item.url = rust::String(tracker.url);
         bool updating = false;
-        bool failed = false;
+        bool any_ok = false;
         int seeds = -1;
         int leechers = -1;
         int next_announce = 0;
-        int fails = 0;
-        std::string message;
+        int ok_fails = -1;
+        int failed_fails = 0;
+        std::string ok_message;
+        std::string error_message;
         for (auto const &endpoint : tracker.endpoints) {
             for (auto const &infohash : endpoint.info_hashes) {
                 updating = updating || infohash.updating;
-                failed = failed || static_cast<bool>(infohash.last_error);
                 seeds = std::max(seeds, infohash.scrape_complete);
                 leechers = std::max(leechers, infohash.scrape_incomplete);
-                fails = std::max(fails, static_cast<int>(infohash.fails));
+                // One announce URL resolves to an IPv4 and an IPv6 endpoint.
+                // A host without a global IPv6 route fails the second one
+                // instantly, which used to poison the whole row; the endpoints
+                // are judged separately and a working one wins.
                 if (static_cast<bool>(infohash.last_error)) {
-                    message = infohash.last_error.message();
-                } else if (!infohash.message.empty()) {
-                    message = infohash.message;
+                    failed_fails = std::max(failed_fails, static_cast<int>(infohash.fails));
+                    error_message = infohash.last_error.message();
+                } else {
+                    any_ok = true;
+                    int fails = static_cast<int>(infohash.fails);
+                    ok_fails = ok_fails < 0 ? fails : std::min(ok_fails, fails);
+                    if (!infohash.message.empty()) {
+                        ok_message = infohash.message;
+                    }
                 }
                 auto due = infohash.next_announce -
                            libtorrent::time_point_cast<libtorrent::seconds32>(
@@ -544,20 +555,42 @@ rust::Vec<FfiTracker> Session::trackers(uint64_t id) const {
         // even while it holds no scrape data, and one that failed is "error".
         if (updating) {
             item.status = rust::String("updating");
-        } else if (failed) {
+        } else if (any_ok) {
+            item.status = rust::String("working");
+        } else if (failed_fails > 0 || !error_message.empty()) {
             item.status = rust::String("error");
         } else if (tracker.verified) {
             item.status = rust::String("working");
         } else {
             item.status = rust::String("unverified");
         }
+        int fails = any_ok ? std::max(ok_fails, 0) : failed_fails;
         item.seeds = seeds > 0 ? static_cast<uint32_t>(seeds) : 0;
         item.leechers = leechers > 0 ? static_cast<uint32_t>(leechers) : 0;
-        item.message = rust::String(message);
+        item.message = rust::String(any_ok ? ok_message : error_message);
         item.next_announce = next_announce > 0 ? static_cast<uint32_t>(next_announce) : 0;
         item.fails = fails > 0 ? static_cast<uint32_t>(fails) : 0;
         out.push_back(std::move(item));
     }
+    return out;
+}
+
+bool Session::force_announce(uint64_t id) {
+    auto it = impl_->handles.find(id);
+    if (it == impl_->handles.end()) {
+        return false;
+    }
+    // libtorrent parks a failed tracker in a host-scoped backoff ("skipping
+    // tracker announce (unreachable)") that pause/resume does not clear; this
+    // is the only in-session way out.
+    it->second.force_reannounce();
+    return true;
+}
+
+FfiNetworkStatus Session::network_status() const {
+    FfiNetworkStatus out{};
+    out.listen_port = impl_->session.listen_port();
+    out.has_incoming_connections = impl_->session.status().has_incoming_connections;
     return out;
 }
 

@@ -147,6 +147,13 @@ enum Command {
         id: TorrentId,
         reply: Sender<Result<TorrentStatus, EngineError>>,
     },
+    ForceAnnounce {
+        id: TorrentId,
+        reply: Sender<Result<(), EngineError>>,
+    },
+    NetworkStatus {
+        reply: Sender<crate::NetworkStatus>,
+    },
     SetSettings {
         settings: EngineSettings,
         reply: Sender<()>,
@@ -412,6 +419,20 @@ impl TorrentEngine for LibtorrentEngine {
         let (reply, response) = mpsc::channel();
         self.send(Command::Trackers { id, reply })?;
         Self::recv(response)
+    }
+
+    fn force_announce(&mut self, id: TorrentId) -> Result<(), EngineError> {
+        let (reply, response) = mpsc::channel();
+        self.send(Command::ForceAnnounce { id, reply })?;
+        Self::recv(response)
+    }
+
+    fn network_status(&self) -> crate::NetworkStatus {
+        let (reply, response) = mpsc::channel();
+        if self.send(Command::NetworkStatus { reply }).is_err() {
+            return crate::NetworkStatus::default();
+        }
+        response.recv().unwrap_or_default()
     }
 
     fn settings(&self) -> EngineSettings {
@@ -775,6 +796,21 @@ fn run_worker(
                     Err(EngineError::NotFound { id })
                 };
                 let _ = reply.send(result);
+            }
+            Ok(Command::ForceAnnounce { id, reply }) => {
+                let result = if session.pin_mut().force_announce(id) {
+                    Ok(())
+                } else {
+                    Err(EngineError::NotFound { id })
+                };
+                let _ = reply.send(result);
+            }
+            Ok(Command::NetworkStatus { reply }) => {
+                let status = session.network_status();
+                let _ = reply.send(crate::NetworkStatus {
+                    listen_port: status.listen_port,
+                    has_incoming_connections: status.has_incoming_connections,
+                });
             }
             Ok(Command::SetSettings { settings, reply }) => {
                 session.pin_mut().set_settings(

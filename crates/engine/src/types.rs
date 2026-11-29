@@ -272,6 +272,22 @@ pub struct TorrentPeerInfo {
     pub upload_rate: u64,
 }
 
+/// Session-level network facts behind the daemon's connection page.
+///
+/// These answer "is the incoming port usable?" without asking an external
+/// service: the engine knows which port it really bound and whether a peer ever
+/// connected from the outside.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetworkStatus {
+    /// The port the session actually listens on; `0` when it is not listening.
+    pub listen_port: u16,
+    /// Whether any inbound peer connection arrived since the session started.
+    ///
+    /// A true value proves the port forward (and the firewall) let a stranger
+    /// in; false is inconclusive on a quiet swarm.
+    pub has_incoming_connections: bool,
+}
+
 /// One tracker announce entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TorrentTrackerInfo {

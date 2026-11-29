@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ferrent_engine::{
     AddTorrent, EngineError, EngineEvent, EngineSettings, TorrentEngine, TorrentId, TorrentLimits,
@@ -17,11 +18,11 @@ use ferrent_protocol::v1::{
     AddTorrentRequest, AddTorrentResponse, AddTrackerRequest, AddTrackerResponse, AutoAddDirStatus,
     ConfigChanged, CreateLabelRequest, CreateTorrentRequest, CreateTorrentResponse,
     DeleteLabelRequest, DeleteLabelResponse, Disk as ProtoDisk, DiskZone as ProtoDiskZone,
-    GetAutoAddStatusRequest, GetAutoAddStatusResponse, GetConfigRequest, GetConfigResponse,
-    GetDisksRequest, GetDisksResponse, GetHookStatusRequest, GetHookStatusResponse,
-    GetNotificationStatusRequest, GetNotificationStatusResponse, GetRssStatusRequest,
-    GetRssStatusResponse, GetStatsRequest, GetStatsResponse, GetStatusRequest, GetStatusResponse,
-    GetTorrentFilesRequest, GetTorrentFilesResponse, GetTorrentPeersRequest,
+    ForceAnnounceRequest, ForceAnnounceResponse, GetAutoAddStatusRequest, GetAutoAddStatusResponse,
+    GetConfigRequest, GetConfigResponse, GetDisksRequest, GetDisksResponse, GetHookStatusRequest,
+    GetHookStatusResponse, GetNotificationStatusRequest, GetNotificationStatusResponse,
+    GetRssStatusRequest, GetRssStatusResponse, GetStatsRequest, GetStatsResponse, GetStatusRequest,
+    GetStatusResponse, GetTorrentFilesRequest, GetTorrentFilesResponse, GetTorrentPeersRequest,
     GetTorrentPeersResponse, GetTorrentRequest, GetTorrentResponse, GetTorrentTrackersRequest,
     GetTorrentTrackersResponse, GetWebSeedsRequest, GetWebSeedsResponse, HookRun as ProtoHookRun,
     ImportOutcome, ImportPreviewRequest, ImportPreviewResponse, ImportStateRequest,
@@ -38,8 +39,8 @@ use ferrent_protocol::v1::{
     SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse,
     SetTorrentLabelRequest, SetTorrentLabelResponse, SetTorrentLimitsRequest,
     SetTorrentLimitsResponse, SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged,
-    Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState, TorrentTracker,
-    UpdateLabelRequest, WatchRequest, WatchResponse,
+    TestListenPortRequest, TestListenPortResponse, Torrent, TorrentFile, TorrentFinished,
+    TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, WatchRequest, WatchResponse,
 };
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
@@ -1640,6 +1641,17 @@ impl Ferrent for FerrentService {
         }))
     }
 
+    async fn force_announce(
+        &self,
+        request: Request<ForceAnnounceRequest>,
+    ) -> Result<Response<ForceAnnounceResponse>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let id = request.into_inner().id;
+        self.with_engine(move |engine| engine.force_announce(id))
+            .await?;
+        Ok(Response::new(ForceAnnounceResponse {}))
+    }
+
     async fn get_status(
         &self,
         request: Request<GetStatusRequest>,
@@ -1653,6 +1665,14 @@ impl Ferrent for FerrentService {
             .lock()
             .expect("blocklist mutex poisoned")
             .clone();
+        let network = self
+            .with_engine(|engine| Ok(engine.network_status()))
+            .await?;
+        let configured_listen_port = self
+            .state
+            .config
+            .resolved()
+            .map_or(0, |config| config.network.listen_port);
         Ok(Response::new(GetStatusResponse {
             torrent_count: status.torrent_count,
             download_rate: status.download_rate,
@@ -1681,6 +1701,56 @@ impl Ferrent for FerrentService {
             daemon_version: crate::VERSION.to_owned(),
             uptime_secs: (chrono::Utc::now().timestamp() - self.state.started_unix).max(0),
             import_enabled: crate::platform::import_supported(),
+            listen_port: u32::from(network.listen_port),
+            has_incoming_connections: network.has_incoming_connections,
+            configured_listen_port: u32::from(configured_listen_port),
+        }))
+    }
+
+    async fn test_listen_port(
+        &self,
+        request: Request<TestListenPortRequest>,
+    ) -> Result<Response<TestListenPortResponse>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let network = self
+            .with_engine(|engine| Ok(engine.network_status()))
+            .await?;
+        let config = self.state.config.resolved().ok();
+        let configured = config
+            .as_ref()
+            .map_or(0, |config| config.network.listen_port);
+        let interfaces = config.as_ref().map_or_else(String::new, |config| {
+            config.network.effective_listen_interfaces()
+        });
+        // The session reports 0 only while it is not listening; a bound port is
+        // the authoritative answer, and the TCP probe just confirms that the
+        // configured endpoint answers.
+        let listening = network.listen_port != 0;
+        let probe = probe_endpoint(&interfaces, network.listen_port).await;
+        let detail = if !listening {
+            "The session is not listening on any port.".to_owned()
+        } else if probe {
+            format!(
+                "Listening on :{} and the endpoint accepts TCP.",
+                network.listen_port
+            )
+        } else if network.has_incoming_connections {
+            format!(
+                "Listening on :{}; a peer is connected from the outside.",
+                network.listen_port
+            )
+        } else {
+            format!(
+                "Listening on :{}, but no TCP connect succeeded and no peer has dialled in yet.",
+                network.listen_port
+            )
+        };
+        Ok(Response::new(TestListenPortResponse {
+            listen_port: u32::from(network.listen_port),
+            listening,
+            incoming_seen: network.has_incoming_connections,
+            configured_port: u32::from(configured),
+            detail,
         }))
     }
 
@@ -1825,7 +1895,7 @@ impl Ferrent for FerrentService {
             active_downloads: resolved.session.active_downloads,
             active_seeds: resolved.session.active_seeds,
             active_limit: resolved.session.active_limit,
-            listen_interfaces: resolved.network.listen_interfaces.clone(),
+            listen_interfaces: resolved.network.effective_listen_interfaces(),
             outgoing_interfaces: resolved.network.outgoing_interfaces.clone(),
             default_trackers: resolved.session.default_trackers.clone(),
             proxy_type: resolved.network.proxy_type.clone(),
@@ -2041,6 +2111,43 @@ fn web_seed_url(raw: &str) -> Result<String, Status> {
         _ => Err(Status::invalid_argument(format!(
             "a web seed must be an http(s) URL with a host: {url:?}"
         ))),
+    }
+}
+
+/// Whether the configured listen endpoint accepts a TCP connection.
+///
+/// The session reports the port it bound; this probe adds the endpoint check
+/// behind "test port". A wildcard bind is probed on loopback because the
+/// daemon owns every address, and an interface name (e.g. `wg0`) falls back to
+/// loopback too.
+async fn probe_endpoint(interfaces: &str, port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let first = interfaces.split(',').next().unwrap_or_default();
+    let host = endpoint_host(first).unwrap_or_else(|| "127.0.0.1".to_owned());
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(700),
+            tokio::net::TcpStream::connect((host.as_str(), port)),
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+/// The host part of one `listen_interfaces` entry.
+///
+/// `None` means "wildcard or unusable", which the caller probes on loopback.
+fn endpoint_host(entry: &str) -> Option<String> {
+    let (host, _) = entry.rsplit_once(':')?;
+    let host = host.trim().trim_matches(['[', ']']);
+    match host {
+        "" | "0.0.0.0" | "::" => None,
+        other => other
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|ip| ip.to_string()),
     }
 }
 
@@ -2799,5 +2906,17 @@ staging = true
         assert!(web_seed_url("udp://mirror.example/files/").is_err());
         assert!(web_seed_url("https://").is_err());
         assert!(web_seed_url("mirror.example/files/").is_err());
+    }
+
+    #[test]
+    fn the_probe_targets_a_concrete_address() {
+        assert_eq!(
+            endpoint_host("192.168.2.27:46845"),
+            Some("192.168.2.27".to_owned())
+        );
+        assert_eq!(endpoint_host("[::]:46845"), None);
+        assert_eq!(endpoint_host("0.0.0.0:46845"), None);
+        assert_eq!(endpoint_host("wg0:46845"), None);
+        assert_eq!(endpoint_host(""), None);
     }
 }

@@ -92,7 +92,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         active_downloads: resolved.session.active_downloads,
         active_seeds: resolved.session.active_seeds,
         active_limit: resolved.session.active_limit,
-        listen_interfaces: resolved.network.listen_interfaces.clone(),
+        listen_interfaces: resolved.network.effective_listen_interfaces(),
         outgoing_interfaces: resolved.network.outgoing_interfaces.clone(),
         default_trackers: resolved.session.default_trackers.clone(),
         proxy_type: resolved.network.proxy_type.clone(),

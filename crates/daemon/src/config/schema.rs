@@ -67,6 +67,11 @@ pub struct FileConfig {
 pub struct NetworkConfig {
     /// libtorrent `listen_interfaces`, e.g. `0.0.0.0:6881` or `wg0:6881`.
     pub listen_interfaces: String,
+    /// Incoming peer port for every interface; `0` keeps libtorrent's default.
+    ///
+    /// The router forward has to match this port. It is ignored when
+    /// `listen_interfaces` is set, which stays the advanced override.
+    pub listen_port: u16,
     /// libtorrent `outgoing_interfaces`, e.g. `wg0` or `wg0/10.8.0.2`.
     pub outgoing_interfaces: String,
     /// Interface whose loss pauses every torrent, e.g. `wg0`.
@@ -100,6 +105,7 @@ impl Default for NetworkConfig {
     fn default() -> Self {
         Self {
             listen_interfaces: String::new(),
+            listen_port: 0,
             outgoing_interfaces: String::new(),
             watch_interface: String::new(),
             grace_secs: 60,
@@ -153,7 +159,25 @@ impl NetworkConfig {
                 ENCRYPTION_POLICIES.join(", ")
             ));
         }
+        // Ports below 1024 need root, so a typo there would silently fall back
+        // to libtorrent's default instead of failing the start.
+        if self.listen_port != 0 && self.listen_port < 1024 {
+            return Err("network.listen_port must be 0 or at least 1024".to_owned());
+        }
         Ok(())
+    }
+
+    /// The libtorrent `listen_interfaces` string the session should use.
+    ///
+    /// A configured port wins and becomes a dual-stack binding, so an IPv4 and
+    /// an IPv6 peer both get in; the raw interface string stays the advanced
+    /// option for pinning a single interface.
+    #[must_use]
+    pub fn effective_listen_interfaces(&self) -> String {
+        if self.listen_port > 0 {
+            return format!("0.0.0.0:{0},[::]:{0}", self.listen_port);
+        }
+        self.listen_interfaces.trim().to_owned()
     }
 }
 
@@ -819,6 +843,25 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn the_listen_port_composes_a_dual_stack_binding() {
+        let mut network = NetworkConfig::default();
+        assert_eq!(network.effective_listen_interfaces(), "");
+        network.listen_port = 46845;
+        assert_eq!(
+            network.effective_listen_interfaces(),
+            "0.0.0.0:46845,[::]:46845"
+        );
+        // The raw string is the advanced option when no port is set.
+        network.listen_port = 0;
+        network.listen_interfaces = "wg0:51820".to_owned();
+        assert_eq!(network.effective_listen_interfaces(), "wg0:51820");
+        network.listen_port = 80;
+        assert!(network.validate().is_err());
+        network.listen_port = 0;
+        assert!(network.validate().is_ok());
     }
 
     #[test]

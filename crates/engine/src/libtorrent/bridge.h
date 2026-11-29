@@ -13,6 +13,7 @@ struct FfiFile;
 struct FfiPeer;
 struct FfiTracker;
 struct FfiCreateResult;
+struct FfiNetworkStatus;
 
 class Session {
   public:
@@ -65,6 +66,10 @@ class Session {
     bool set_file_priorities(uint64_t id, rust::Slice<const int32_t> priorities);
     rust::Vec<FfiPeer> peers(uint64_t id) const;
     rust::Vec<FfiTracker> trackers(uint64_t id) const;
+    /// Announces to every tracker of the torrent right now.
+    bool force_announce(uint64_t id);
+    /// The port the session really listens on and whether a peer ever dialled in.
+    FfiNetworkStatus network_status() const;
     rust::Vec<FfiStatus> list() const;
     rust::Vec<FfiEvent> poll_events();
     void request_updates();

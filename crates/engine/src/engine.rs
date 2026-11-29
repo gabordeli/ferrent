@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use tokio::sync::broadcast;
 
 use crate::{
-    AddTorrent, EngineError, EngineEvent, EngineSettings, QueueDirection, TorrentFileInfo,
-    TorrentId, TorrentLimits, TorrentPeerInfo, TorrentStatus, TorrentTrackerInfo,
+    AddTorrent, EngineError, EngineEvent, EngineSettings, NetworkStatus, QueueDirection,
+    TorrentFileInfo, TorrentId, TorrentLimits, TorrentPeerInfo, TorrentStatus, TorrentTrackerInfo,
 };
 
 /// Synchronous torrent engine contract.
@@ -172,6 +172,21 @@ pub trait TorrentEngine: Send + 'static {
     fn trackers(&mut self, id: TorrentId) -> Result<Vec<TorrentTrackerInfo>, EngineError> {
         let _ = id;
         Ok(Vec::new())
+    }
+
+    /// Announces to every tracker now instead of waiting for the interval.
+    ///
+    /// libtorrent parks a tracker that failed in a host-scoped backoff that
+    /// only a session restart used to clear; this is the way out.
+    fn force_announce(&mut self, id: TorrentId) -> Result<(), EngineError> {
+        let _ = id;
+        Ok(())
+    }
+
+    /// Session-level network facts: the bound listen port and whether an
+    /// inbound peer connection has ever arrived.
+    fn network_status(&self) -> NetworkStatus {
+        NetworkStatus::default()
     }
 
     /// Returns the current engine settings.
