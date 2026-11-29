@@ -31,16 +31,17 @@ use ferrent_protocol::v1::{
     MoveTorrentRequest, MoveTorrentResponse, PauseTorrentRequest, PauseTorrentResponse,
     PreviewRssFeedRequest, PreviewRssFeedResponse, Progress, QueueDirection as ProtoQueueDirection,
     RecheckTorrentRequest, RecheckTorrentResponse, RefreshBlocklistRequest,
-    RefreshBlocklistResponse, RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest,
-    RemoveTrackerResponse, Removed, RenameTorrentFileRequest, RenameTorrentFileResponse,
-    ResumeTorrentRequest, ResumeTorrentResponse, RssPreviewItem, ScanAutoAddRequest,
-    ScanAutoAddResponse, SendTestNotificationRequest, SendTestNotificationResponse,
-    SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest, SetFilePrioritiesResponse,
-    SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse,
-    SetTorrentLabelRequest, SetTorrentLabelResponse, SetTorrentLimitsRequest,
-    SetTorrentLimitsResponse, SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged,
-    TestListenPortRequest, TestListenPortResponse, Torrent, TorrentFile, TorrentFinished,
-    TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, WatchRequest, WatchResponse,
+    RefreshBlocklistResponse, RelocateTorrentRequest, RelocateTorrentResponse,
+    RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest, RemoveTrackerResponse,
+    Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, ResumeTorrentRequest,
+    ResumeTorrentResponse, RssPreviewItem, ScanAutoAddRequest, ScanAutoAddResponse,
+    SendTestNotificationRequest, SendTestNotificationResponse, SetConfigRequest, SetConfigResponse,
+    SetFilePrioritiesRequest, SetFilePrioritiesResponse, SetSequentialRequest,
+    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
+    SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse, SetWebSeedsRequest,
+    SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest, TestListenPortResponse,
+    Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState, TorrentTracker,
+    UpdateLabelRequest, WatchRequest, WatchResponse,
 };
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
@@ -926,6 +927,44 @@ impl Ferrent for FerrentService {
             return Err(Status::not_found(format!("torrent {id}")));
         }
         Ok(Response::new(MoveTorrentResponse {}))
+    }
+
+    async fn relocate_torrent(
+        &self,
+        request: Request<RelocateTorrentRequest>,
+    ) -> Result<Response<RelocateTorrentResponse>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let request = request.into_inner();
+        let id = request.id;
+        let path = PathBuf::from(request.path.trim());
+        if path.as_os_str().is_empty() {
+            return Err(Status::invalid_argument("a save path is required"));
+        }
+        if !path.is_absolute() {
+            return Err(Status::invalid_argument("the save path must be absolute"));
+        }
+        // The whole point is "the data is already there": a missing target would
+        // silently start a fresh download into it.
+        if !path.is_dir() {
+            return Err(Status::invalid_argument(format!(
+                "{} is not an existing directory",
+                path.display()
+            )));
+        }
+        let target = path.clone();
+        self.with_engine(move |engine| engine.move_storage(id, target))
+            .await?;
+        self.state.mirror.set_save_path(id, &path);
+        let stored = path.clone();
+        self.persist(move |store| persist::save_torrent_path(store, id, &stored))
+            .await?;
+        if !request.no_recheck {
+            self.with_engine(move |engine| engine.force_recheck(id))
+                .await?;
+        }
+        Ok(Response::new(RelocateTorrentResponse {
+            save_path: path.to_string_lossy().into_owned(),
+        }))
     }
 
     async fn list_labels(

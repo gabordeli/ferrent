@@ -16,11 +16,11 @@ use ferrent_protocol::v1::{
     GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest,
     ImportStateResponse, Label, ListLabelsRequest, ListTorrentsRequest, MoveTorrentRequest,
     PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest,
-    RefreshBlocklistRequest, RemoveTorrentRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
-    ResumeTorrentRequest, ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest,
-    SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
-    SetTorrentLimitsRequest, SetWebSeedsRequest, SortField, TestListenPortRequest,
-    UpdateLabelRequest, WatchRequest,
+    RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, ResumeTorrentRequest, ScanAutoAddRequest,
+    SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest, SetWebSeedsRequest,
+    SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -309,6 +309,17 @@ enum Command {
         /// Move towards the back of the queue (default: towards the front).
         #[arg(long)]
         down: bool,
+    },
+    /// Point a torrent at another save path and re-check it there.
+    Relocate {
+        /// Torrent id.
+        id: u64,
+        /// Existing directory that already holds the payload.
+        #[arg(long)]
+        to: String,
+        /// Skip the hash check that follows the move.
+        #[arg(long)]
+        no_recheck: bool,
     },
     /// Stream torrent deltas until Ctrl-C.
     Watch {
@@ -1565,6 +1576,21 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 output::print_json(&json!({ "ok": true, "id": id }));
             } else {
                 println!("moved {id} {}", if down { "down" } else { "up" });
+            }
+        }
+        Command::Relocate { id, to, no_recheck } => {
+            let response = client
+                .relocate_torrent(RelocateTorrentRequest {
+                    id,
+                    path: to,
+                    no_recheck,
+                })
+                .await?
+                .into_inner();
+            if json {
+                output::print_json(&json!({ "id": id, "save_path": response.save_path }));
+            } else {
+                println!("{}  {}", response.save_path, id);
             }
         }
         Command::Watch { count } => {

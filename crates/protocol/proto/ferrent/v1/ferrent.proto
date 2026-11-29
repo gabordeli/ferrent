@@ -64,6 +64,9 @@ service Ferrent {
   rpc Watch(WatchRequest) returns (stream WatchResponse);
   // Moves a torrent up or down in the download queue.
   rpc MoveTorrent(MoveTorrentRequest) returns (MoveTorrentResponse);
+  // Points a torrent at another save path without copying, then re-checks it.
+  // Use it when the library folder was renamed on disk.
+  rpc RelocateTorrent(RelocateTorrentRequest) returns (RelocateTorrentResponse);
   // Returns the configuration document and its revision.
   rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
   // Replaces the configuration if the revision is current.
@@ -379,6 +382,21 @@ message MoveTorrentRequest {
 
 // Response of a successful queue move.
 message MoveTorrentResponse {}
+
+// Request to re-point a torrent at another save path.
+message RelocateTorrentRequest {
+  // Torrent id.
+  uint64 id = 1;
+  // New save path on the daemon host; it must exist.
+  string path = 2;
+  // Skip the hash check that follows the move (default: check).
+  bool no_recheck = 3;
+}
+
+// Response of a successful relocation; the path the engine ended up with.
+message RelocateTorrentResponse {
+  string save_path = 1;
+}
 
 // Request for the current configuration.
 message GetConfigRequest {}

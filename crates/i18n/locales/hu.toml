@@ -490,3 +490,8 @@
 "Incoming port: what the daemon listens on and whether peers dial in" = "Bejövő port: melyiken figyel a daemon, és jönnek-e kívülről peer kapcsolatok"
 "Run the self-test (TCP probe) as well" = "Futtassa az öntesztet (TCP-próba) is"
 "Announce to every tracker now instead of waiting for the interval" = "Azonnali announce minden trackerre, az intervallum kivárása helyett"
+
+# --- ferrent-cli relocate ---
+"Point a torrent at another save path and re-check it there" = "Torrent átállítása másik mentési útra, majd ellenőrzés ott"
+"Existing directory that already holds the payload" = "Már létező mappa, amelyben a payload van"
+"Skip the hash check that follows the move" = "A mozgatás utáni hash-ellenőrzés kihagyása"

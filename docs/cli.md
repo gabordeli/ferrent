@@ -249,6 +249,20 @@ removed 7
 
 A `--delete-files` a letöltött adatot is törli a mentési útból.
 
+### `ferrent-cli relocate <id> --to <dir> [--no-recheck]`
+
+```text
+$ ferrent-cli relocate 813 --to /mnt/usbhdd3/xxx_pic-26-11
+/mnt/usbhdd3/xxx_pic-26-11  813
+```
+
+A torrent mentési útját állítja át egy **már létező** mappára, másolás
+nélkül (a libtorrent `dont_replace` módja: ami a célmappában van, azt
+használja), majd hash-ellenőrzést indít. Arra való, amikor a könyvtárat
+átnevezték a lemezen: a daemon a régi útra mutat, 0%-ot lát, és újra
+töltene. `--no-recheck`: ellenőrzés nélkül (pl. ha utána magad
+ellenőrzöl). `--json`: `{"id", "save_path"}`.
+
 ### `ferrent-cli move <id> [--down]`
 
 ```text
