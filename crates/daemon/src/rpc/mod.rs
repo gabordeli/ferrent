@@ -1776,6 +1776,7 @@ impl Ferrent for FerrentService {
             min_free_bytes: config.diskguard.min_free_bytes,
             margin_bytes: config.diskguard.margin_bytes,
             enabled: config.diskguard.enabled,
+            download_dir: config.download_dir.display().to_string(),
         }))
     }
 

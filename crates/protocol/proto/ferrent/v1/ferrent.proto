@@ -294,6 +294,8 @@ message GetDisksResponse {
   uint64 min_free_bytes = 4;
   uint64 margin_bytes = 5;
   bool enabled = 6;
+  // Where an add without an explicit path and without a label zone lands.
+  string download_dir = 7;
 }
 
 // Request to pause a torrent.

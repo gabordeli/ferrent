@@ -314,7 +314,7 @@ enum Message {
     NotifyTest,
     NotifyTested(Result<u32, String>),
     NotifyStatusLoaded(Result<connection::NotifyStatus, String>),
-    DisksLoaded(Result<Vec<DiskRow>, String>),
+    DisksLoaded(Result<connection::StorageReply, String>),
     AddLabelChanged(String),
     StorageEnabled(bool),
     StorageOnLow(bool),
@@ -472,6 +472,10 @@ struct App {
     add_name: String,
     add_label: String,
     disks: Vec<DiskRow>,
+    /// Where an add lands without an explicit path or a label zone.
+    daemon_download_dir: String,
+    /// Placeholder of the add dialog's save path: the resolved target.
+    add_hint: String,
     add_in_flight: bool,
     action_in_flight: bool,
     sidebar_collapsed: bool,
@@ -584,6 +588,8 @@ impl Default for App {
             add_name: String::new(),
             add_label: String::new(),
             disks: Vec::new(),
+            daemon_download_dir: String::new(),
+            add_hint: i18n::t("Save path (daemon default)").to_owned(),
             add_in_flight: false,
             action_in_flight: false,
             sidebar_collapsed: false,
@@ -1153,9 +1159,11 @@ impl App {
             }
             Message::DisksLoaded(result) => {
                 match result {
-                    Ok(rows) => {
-                        self.disks = rows.clone();
-                        self.settings.storage_disks = rows;
+                    Ok(reply) => {
+                        self.daemon_download_dir = reply.download_dir;
+                        self.disks = reply.disks.clone();
+                        self.settings.storage_disks = reply.disks;
+                        self.refresh_add_hint();
                     }
                     Err(error) => {
                         if self.settings.error.is_none() {
@@ -1170,6 +1178,7 @@ impl App {
                 if let Some(staging) = self.staging_for(&label) {
                     self.add_save_path = staging;
                 }
+                self.refresh_add_hint();
                 Task::none()
             }
             Message::StorageEnabled(value) => {
@@ -2713,6 +2722,37 @@ impl App {
         None
     }
 
+    /// The library folder (final home) of `label`, when a zone defines one.
+    fn library_for(&self, label: &str) -> Option<String> {
+        for disk in &self.disks {
+            for zone in &disk.zones {
+                if !zone.staging && zone.enabled && zone.label.eq_ignore_ascii_case(label.trim()) {
+                    return Some(zone.path.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// Where an add of `label` lands: the staging folder of the label's
+    /// filesystem, or the daemon's download directory.
+    fn add_target(&self, label: &str) -> Option<String> {
+        if !label.trim().is_empty() {
+            if let Some(staging) = self.staging_for(label) {
+                return Some(staging);
+            }
+        }
+        (!self.daemon_download_dir.is_empty()).then(|| self.daemon_download_dir.clone())
+    }
+
+    /// Keeps the add dialog's placeholder in step with the label and the
+    /// storage payload (the view cannot borrow a freshly built String).
+    fn refresh_add_hint(&mut self) {
+        self.add_hint = self
+            .add_target(&self.add_label)
+            .unwrap_or_else(|| i18n::t("Save path (daemon default)").to_owned());
+    }
+
     fn prepare_add(&mut self, path: PathBuf) {
         self.add_name = path
             .file_stem()
@@ -2720,6 +2760,7 @@ impl App {
             .unwrap_or_default()
             .to_owned();
         self.add_path = path.display().to_string();
+        self.refresh_add_hint();
         self.open_modal(Modal::AddTorrent);
     }
 
@@ -3317,7 +3358,7 @@ impl App {
             return Task::none();
         };
         Task::perform(
-            async move { connection::disks(&client).await },
+            async move { connection::storage(&client).await },
             Message::DisksLoaded,
         )
     }
@@ -5983,24 +6024,34 @@ impl App {
                 Message::AddLabelChanged(row.label.name.clone()),
             )
         }));
+        // "Zone" is the label-to-folder pair from Settings -> Storage; without
+        // one the daemon falls back to its download directory, and the dialog
+        // shows that path instead of a vague "daemon default".
+        let target = self
+            .add_target(&self.add_label)
+            .unwrap_or_else(|| i18n::t("the daemon's download directory").to_owned());
         let warning: Element<Message> = if self.add_label.trim().is_empty() {
-            text(i18n::t(
-                "No label: the payload goes to the global download directory.",
-            ))
-            .size(10)
-            .color(theme::queued())
-            .into()
+            text(i18n::t_fmt("No label: the payload goes to {}.", &[&target]))
+                .size(10)
+                .color(theme::queued())
+                .into()
         } else if self.staging_for(&self.add_label).is_some() {
-            text(format!(
-                "Staging folder of the label's filesystem: {}",
-                self.staging_for(&self.add_label).unwrap_or_default()
+            // Both ends matter: the payload lands in the staging folder and the
+            // completion move puts it into the label's library.
+            let library = self
+                .library_for(&self.add_label)
+                .unwrap_or_else(|| i18n::t("no library zone").to_owned());
+            text(i18n::t_fmt(
+                "Staging: {} -> library on completion: {}",
+                &[&target, &library],
             ))
             .size(10)
             .color(theme::text_muted())
             .into()
         } else {
-            text(i18n::t(
-                "This label has no storage zone yet; the path stays editable.",
+            text(i18n::t_fmt(
+                "No zone for this label yet: the payload lands in {}. Set one in Settings -> Storage.",
+                &[&target],
             ))
             .size(10)
             .color(theme::queued())
@@ -6030,7 +6081,7 @@ impl App {
             text(i18n::t("Save path"))
                 .size(11)
                 .color(theme::text_muted()),
-            text_input("Save path (daemon default)", &self.add_save_path)
+            text_input(self.add_hint.as_str(), &self.add_save_path)
                 .on_input(Message::AddSavePathChanged)
                 .width(Length::Fill),
             row![

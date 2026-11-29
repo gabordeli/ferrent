@@ -678,36 +678,47 @@ pub async fn notification_status(client: &AuthClient) -> Result<NotifyStatus, St
     })
 }
 
+/// The storage payload: the filesystems with their zones, plus the daemon's
+/// download directory (where an add lands without an explicit path or a zone).
+#[derive(Clone, Debug, Default)]
+pub struct StorageReply {
+    pub disks: Vec<DiskRow>,
+    pub download_dir: String,
+}
+
 /// The storage payload, flattened for the settings table.
-pub async fn disks(client: &AuthClient) -> Result<Vec<DiskRow>, String> {
+pub async fn storage(client: &AuthClient) -> Result<StorageReply, String> {
     let mut client = client.clone();
     let response = client
         .get_disks(GetDisksRequest {})
         .await
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
         .into_inner();
-    Ok(response
-        .disks
-        .into_iter()
-        .map(|disk| DiskRow {
-            mount: disk.mount,
-            fs: disk.fs,
-            free: disk.free_bytes,
-            total: disk.total_bytes,
-            torrents: disk.torrents,
-            low: disk.low,
-            zones: disk
-                .zones
-                .into_iter()
-                .map(|zone| ZoneView {
-                    path: zone.path,
-                    label: zone.label,
-                    staging: zone.staging,
-                    enabled: zone.enabled,
-                })
-                .collect(),
-        })
-        .collect())
+    Ok(StorageReply {
+        download_dir: response.download_dir,
+        disks: response
+            .disks
+            .into_iter()
+            .map(|disk| DiskRow {
+                mount: disk.mount,
+                fs: disk.fs,
+                free: disk.free_bytes,
+                total: disk.total_bytes,
+                torrents: disk.torrents,
+                low: disk.low,
+                zones: disk
+                    .zones
+                    .into_iter()
+                    .map(|zone| ZoneView {
+                        path: zone.path,
+                        label: zone.label,
+                        staging: zone.staging,
+                        enabled: zone.enabled,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    })
 }
 
 /// Queues a test delivery to every enabled webhook.
