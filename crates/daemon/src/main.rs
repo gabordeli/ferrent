@@ -43,6 +43,18 @@ struct Config {
     token: String,
 }
 
+/// Whether the daemon can really write into a storage directory.
+///
+/// `ProtectSystem=strict` hands the service a read-only `/mnt` unless the unit
+/// lists it in `ReadWritePaths`; without this probe the only symptom is a
+/// download that never leaves 0 %.
+fn probe_writable(dir: &std::path::Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let probe = dir.join(".ferrent-write-probe");
+    std::fs::write(&probe, b"ok")?;
+    std::fs::remove_file(probe)
+}
+
 fn load_config() -> Result<Config, Box<dyn Error>> {
     let path = env::var_os("FERRENT_CONFIG")
         .map(PathBuf::from)
@@ -108,6 +120,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     // A certificate for a non-loopback bind has to name the address it serves:
     // the clients check the host (or IP) they dial against the SAN.
+    // ProtectSystem=strict makes a data disk read-only unless the unit lists it
+    // in ReadWritePaths; the symptom is a download stuck at 0 % with no error,
+    // so the probe says it out loud at startup.
+    if let Err(error) = probe_writable(&download_dir) {
+        eprintln!(
+            "download_dir {} is not writable: {error} (check ReadWritePaths in the unit)",
+            download_dir.display()
+        );
+    }
     let tls = TlsMaterial::load_or_generate_named(&data_dir, &bind_subjects(&bind))?;
     let mut store = RedbStore::open(data_dir.join("state.redb"))?;
     let (mut persisted, quarantined) = persist::load_torrents_quarantining(&mut store)?;

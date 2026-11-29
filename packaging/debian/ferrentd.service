@@ -19,7 +19,15 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 StateDirectory=ferrent
+# ProtectSystem=strict mounts the whole tree read-only. The download dir and
+# the library zones usually live on a data disk, so the media roots have to
+# stay writable — otherwise every download sits at 0 % with no visible error.
+# The `-` prefix tolerates a missing path; add your own root with a drop-in.
 ReadWritePaths=/var/lib/ferrent
+ReadWritePaths=-/mnt
+ReadWritePaths=-/media
+ReadWritePaths=-/srv
+ReadWritePaths=-/data
 
 [Install]
 WantedBy=multi-user.target

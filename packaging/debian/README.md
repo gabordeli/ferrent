@@ -70,5 +70,15 @@ The 0.1.x packages were named `ferrentd`; `ferrent` declares
 name replaces it in place while the service and the paths stay the same.
 
 The unit uses `FERRENT_CONFIG=/etc/ferrent/config.toml`, waits up to 120 s for
-a clean shutdown (fastresume save), and limits the service to
-`/var/lib/ferrent` writes under `ProtectSystem=strict`.
+a clean shutdown (fastresume save), and runs under `ProtectSystem=strict`. The
+media roots (`/mnt`, `/media`, `/srv`, `/data`) are listed in
+`ReadWritePaths` next to `/var/lib/ferrent`, because a data disk elsewhere is
+read-only to the service otherwise — a download then stalls at 0 % without any
+error. A storage root outside those four needs its own drop-in:
+
+```ini
+# /etc/systemd/system/ferrentd.service.d/storage.conf
+[Service]
+ReadWritePaths=/your/storage/root
+```
+
