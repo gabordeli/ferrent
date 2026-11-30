@@ -70,9 +70,9 @@ Demo adatokkal (mock daemon, 4 000 torrent) egy paranccsal kipróbálható:
 [docs/demo.md](docs/demo.md). Fejlesztői környezet, tesztek:
 [docs/development.md](docs/development.md).
 
-## Jelenlegi állapot (1.0.0)
+## Jelenlegi állapot (1.1.0)
 
-Az **1.0.0** kiadás él: `.deb` (amd64 + arm64) és GUI AppImage a GitHub
+Az **1.1.0** kiadás él: `.deb` (amd64 + arm64) és GUI AppImage a GitHub
 Release-en, aláírt APT repó a Pages-en, a szerveren és a laptopon telepítve,
 a Deluge-ből importált torrentekkel és címkékkel. A mérés és az ismert
 hibák: [docs/measurements/v1-rc1.md](docs/measurements/v1-rc1.md), illetve

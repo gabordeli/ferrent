@@ -16,7 +16,7 @@ buildelhetőséget.
 
 | Komponens | Linux (Debian/Ubuntu, x86_64/arm64) | Windows 10/11 | macOS |
 |---|---|---|---|
-| `ferrentd` daemon | **támogatott** — `.deb` + systemd, éles a .27-en (`1.0.0-1`), a CI teszteket futtat | **előnézet** — ZIP + NSIS, `x86_64-pc-windows-gnu` cross-build a CI-ban; service/config-út/token-ACL futásban **méretlen** | **nem** — nincs build |
+| `ferrentd` daemon | **támogatott** — `.deb` + systemd, éles a .27-en (`1.1.0-1`), a CI teszteket futtat | **előnézet** — ZIP + NSIS, `x86_64-pc-windows-gnu` cross-build a CI-ban; service/config-út/token-ACL futásban **méretlen** | **nem** — nincs build |
 | `ferrent-cli` | **támogatott** — `.deb`, a CI CLI-integrációs tesztjei zöldek | **előnézet** — a ZIP része; a CLI-tesztek `#![cfg(unix)]` miatt Windows-on nem futnak | **nem** |
 | `ferrent-gui` | **támogatott** — `.deb` + AppImage | **előnézet** — buildel és a ZIP része; a GUI futás Windows-on méretlen | **nem** — csak `open_in_file_manager` ág |
 | `ferrent-web` gateway | **támogatott** — külön bináris, systemd alatt | **nem** — nincs a Windows ZIP-ben | **nem** |

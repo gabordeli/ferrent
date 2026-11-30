@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "ferrent-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "clap",
  "ferrent-daemon",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "ferrent-daemon"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arc-swap",
  "chrono",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "ferrent-engine"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "ferrent-gui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "ferrent-daemon",
@@ -1916,14 +1916,14 @@ dependencies = [
 
 [[package]]
 name = "ferrent-i18n"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "toml",
 ]
 
 [[package]]
 name = "ferrent-import"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde_json",
  "sha1",
@@ -1931,11 +1931,11 @@ dependencies = [
 
 [[package]]
 name = "ferrent-platform"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "ferrent-protocol"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "prost",
  "protoc-bin-vendored",
@@ -1948,14 +1948,14 @@ dependencies = [
 
 [[package]]
 name = "ferrent-telemetry"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "sentry",
 ]
 
 [[package]]
 name = "ferrent-web"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "ferrent-winres"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "ff"
