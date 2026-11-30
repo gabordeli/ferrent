@@ -25,6 +25,13 @@ a daemon tokent. TLS-t a reverse proxy ad; a gateway loopbacken figyel.
 | GET | `/api/torrents` | lapozott lista; query: `filter`, `state`, `label`, `sort`, `desc`, `offset`, `limit` (max 1000, alap 100) |
 | GET | `/api/torrents/{id}` | egy torrent |
 | GET | `/api/torrents/{id}/files` | `{"files":[{"path","size","progress","priority"}]}` |
+| POST | `/api/torrents/{id}/move` | `{"direction":"up"\|"down"}` — torrentenkénti queue-move (`MoveTorrent`) |
+| POST | `/api/torrents/{id}/recheck` | `{"id","rechecked":true}` (`RecheckTorrent`) |
+| POST | `/api/torrents/{id}/reannounce` | `{"id","reannounced":true}` (`ForceAnnounce`) |
+| PUT | `/api/torrents/{id}/limits` | `{"max_download_speed","max_upload_speed"}` KiB/s-ban (Deluge-egység), `{"max_connections","max_upload_slots"}`; 0 = örököl |
+| POST | `/api/torrents/{id}/relocate` | `{"path":"/mnt/…"}` → `{"id","destination","moving"}` (`RelocateTorrent`, recheck-kel) |
+| POST | `/api/import/preview` | `{"source","state_dir","config_dir","options"}` → `{"torrents","labels","warnings","present"}` (`ImportPreview`) |
+| POST | `/api/import/state` | `{"source","state_dir","config_dir","info_hashes","labels_only","paused"}` → `{"outcomes","added","skipped","failed","warnings","labels_created"}` (`ImportState`; az UI mindig `paused:true`) |
 | GET | `/api/torrents/{id}/pieces` | `{"num_pieces","piece_size","have","columns","rows","grid"}` — a `grid` 100×24, cellánként 0–4 (a darabtartomány negyedei); a gateway aggregál, hogy a böngésző ne kapjon darabonkénti bitet |
 | GET | `/api/torrents/{id}/peers` | `{"peers":[{"endpoint","client","progress","download_rate","upload_rate"}]}` |
 | GET | `/api/torrents/{id}/trackers` | `{"id","trackers":[{"url","status","seeds","leechers","message","next_announce","fails"}]}` |

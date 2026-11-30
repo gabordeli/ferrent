@@ -121,6 +121,18 @@ async function mockApi(page: Page): Promise<string[]> {
   await page.route("**/api/torrents/1/webseeds", (route) =>
     json(route, { id: 1, web_seeds: [] }),
   );
+  // The detail sheet polls the piece map; without a route the request would
+  // leak to the dev server and show up as a console error.
+  await page.route("**/api/torrents/1/pieces", (route) =>
+    json(route, {
+      num_pieces: 10,
+      piece_size: 16384,
+      have: 10,
+      columns: 100,
+      rows: 24,
+      grid: new Array<number>(2400).fill(4),
+    }),
+  );
   await page.route("**/api/config", (route) => {
     if (route.request().method() === "PUT") {
       return json(route, { revision: 2 });
@@ -160,6 +172,61 @@ test("logs in and lists the torrents at a phone width", async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0);
 
   expect(errors).toEqual([]);
+});
+
+test("previews and imports a client library paused", async ({ page }) => {
+  await mockApi(page);
+  await page.route("**/api/import/preview", (route) =>
+    json(route, {
+      torrents: [
+        {
+          name: "Imported One",
+          info_hash: "aa",
+          total_bytes: 1048576,
+          label: "movies",
+          already_present: false,
+          save_path: "/data",
+          trackers: [],
+        },
+        {
+          name: "Imported Two",
+          info_hash: "bb",
+          total_bytes: 2048,
+          label: "",
+          already_present: true,
+          save_path: "/data",
+          trackers: [],
+        },
+      ],
+      labels: ["movies"],
+      warnings: [],
+      present: 1,
+    }),
+  );
+  let imported = 0;
+  await page.route("**/api/import/state", (route) => {
+    imported += 1;
+    return json(route, {
+      outcomes: [],
+      added: 1,
+      skipped: 0,
+      failed: 0,
+      warnings: [],
+      labels_created: 1,
+    });
+  });
+  await login(page);
+
+  await page.getByRole("button", { name: "Importálás" }).click();
+  await page.getByRole("button", { name: "Előnézet" }).click();
+  await expect(page.getByText("Imported One")).toBeVisible();
+  await expect(page.getByText("2 torrent a forrásban")).toBeVisible();
+
+  await page.getByRole("button", { name: "Importálás (1)" }).click();
+  await expect(
+    page.getByText("Hozzáadva 1, kihagyva 0, hiba 0."),
+  ).toBeVisible();
+  expect(imported).toBe(1);
 });
 
 test("narrows to 360 px without horizontal scroll", async ({ page }) => {

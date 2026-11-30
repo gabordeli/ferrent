@@ -88,6 +88,10 @@ export interface Session {
 export interface LimitPayload {
   max_download_speed?: number;
   max_upload_speed?: number;
+  /** Per-torrent connection cap; 0 keeps the session policy. */
+  max_connections?: number;
+  /** Per-torrent upload slot cap; 0 keeps the session policy. */
+  max_upload_slots?: number;
 }
 
 export interface LimitState {
@@ -137,6 +141,39 @@ export interface TorrentDetail extends Torrent {
   max_upload_speed: number;
   tracker_status: string;
   trackers: TorrentTracker[];
+}
+
+export interface ImportEntry {
+  name: string;
+  info_hash: string;
+  total_bytes: number;
+  label: string;
+  already_present: boolean;
+  save_path: string;
+  trackers: string[];
+}
+
+export interface ImportPreview {
+  torrents: ImportEntry[];
+  labels: string[];
+  warnings: string[];
+  present: number;
+}
+
+export interface ImportOutcomeRow {
+  name: string;
+  info_hash: string;
+  status: string;
+  detail: string;
+}
+
+export interface ImportResult {
+  outcomes: ImportOutcomeRow[];
+  added: number;
+  skipped: number;
+  failed: number;
+  warnings: string[];
+  labels_created: number;
 }
 
 export interface TorrentPieces {

@@ -328,19 +328,29 @@ describe("gateway compatibility shims", () => {
     await expect(resumeTorrent("7")).resolves.toEqual({ state: "Queued" });
     expect(calls[0].url).toBe("/api/torrents/7/resume");
     await expect(queueTorrent("7", "top")).resolves.toEqual({ action: "top" });
+
+    mockFetch({ id: "7", reannounced: true });
     await expect(reannounceTorrent("7")).resolves.toEqual({
       id: "7",
-      reannounced: false,
+      reannounced: true,
     });
+    expect(calls.at(-1)?.url).toBe("/api/torrents/7/reannounce");
+
+    mockFetch({ id: "7", rechecked: true });
     await expect(recheckTorrent("7")).resolves.toEqual({
       id: "7",
-      rechecked: false,
+      rechecked: true,
     });
+    expect(calls.at(-1)?.url).toBe("/api/torrents/7/recheck");
+
+    mockFetch({ id: "7", destination: "/data", moving: true });
     await expect(moveTorrent("7", "/data")).resolves.toEqual({
       id: "7",
       destination: "/data",
-      moving: false,
+      moving: true,
     });
+    expect(calls.at(-1)?.url).toBe("/api/torrents/7/relocate");
+    expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({ path: "/data" });
   });
 
   it("only accepts magnet URLs from the URL field", async () => {
@@ -388,7 +398,7 @@ describe("gateway compatibility shims", () => {
     expect(url).toContain("state=downloading");
   });
 
-  it("keeps the unimplemented endpoints neutral", async () => {
+  it("keeps the unimplemented directory and priority endpoints neutral", async () => {
     await expect(listDirs("/data")).resolves.toMatchObject({
       path: "/data",
       parent: "/",
@@ -398,9 +408,15 @@ describe("gateway compatibility shims", () => {
     await expect(
       setFilePriorities("7", { files: [{ index: 0, priority: 7 }] }),
     ).resolves.toEqual({ id: "7", priorities: [7] });
+  });
+
+  it("sends the per-torrent limits to the gateway", async () => {
+    mockFetch({ id: "7", max_download_speed: 1, max_upload_speed: 2 });
     await expect(
-      setTorrentLimits("7", { max_download_speed: 1 }),
-    ).resolves.toEqual({ id: "7", max_download_speed: 1, max_upload_speed: 0 });
+      setTorrentLimits("7", { max_download_speed: 1, max_upload_speed: 2 }),
+    ).resolves.toEqual({ id: "7", max_download_speed: 1, max_upload_speed: 2 });
+    expect(calls.at(-1)?.url).toBe("/api/torrents/7/limits");
+    expect(calls.at(-1)?.init.method).toBe("PUT");
   });
 });
 

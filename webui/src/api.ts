@@ -23,6 +23,8 @@ import type {
   Session,
   Torrent,
   TorrentDetail,
+  ImportPreview,
+  ImportResult,
   TorrentPieces,
   TorrentFiles,
   TorrentFilters,
@@ -385,6 +387,38 @@ export function getTorrent(id: string): Promise<TorrentDetail> {
   return request<FerrentTorrent>(`/api/torrents/${encodeURIComponent(id)}`).then(detailOf);
 }
 
+export interface ImportBody {
+  source: string;
+  state_dir: string;
+  config_dir: string;
+  info_hashes?: string[];
+  labels_only?: boolean;
+}
+
+export function previewImport(body: ImportBody): Promise<ImportPreview> {
+  return request<ImportPreview>("/api/import/preview", {
+    method: "POST",
+    body: JSON.stringify({ paused: true, ...body }),
+  });
+}
+
+export function runImport(body: ImportBody): Promise<ImportResult> {
+  return request<ImportResult>("/api/import/state", {
+    method: "POST",
+    body: JSON.stringify({ paused: true, ...body }),
+  });
+}
+
+export function moveInQueue(
+  id: string,
+  direction: "up" | "down",
+): Promise<{ moved: boolean }> {
+  return request<{ moved: boolean }>(
+    `/api/torrents/${encodeURIComponent(id)}/move`,
+    { method: "POST", body: JSON.stringify({ direction }) },
+  );
+}
+
 export function getTorrentPieces(id: string): Promise<TorrentPieces> {
   return request<TorrentPieces>(`/api/torrents/${encodeURIComponent(id)}/pieces`);
 }
@@ -473,6 +507,15 @@ export async function setTorrentOptions(
   }
   if (payload.super_seeding !== undefined) {
     await setSuperSeeding(id, payload.super_seeding);
+  }
+  if (
+    payload.max_connections !== undefined ||
+    payload.max_upload_slots !== undefined
+  ) {
+    await setTorrentLimits(id, {
+      max_connections: payload.max_connections ?? 0,
+      max_upload_slots: payload.max_upload_slots ?? 0,
+    });
   }
   return getTorrentOptions(id);
 }
@@ -572,11 +615,10 @@ export function setTorrentLimits(
   id: string,
   payload: LimitPayload,
 ): Promise<LimitState & { id: string }> {
-  return Promise.resolve({
-    id,
-    max_download_speed: payload.max_download_speed ?? 0,
-    max_upload_speed: payload.max_upload_speed ?? 0,
-  });
+  return request<LimitState & { id: string }>(
+    `/api/torrents/${encodeURIComponent(id)}/limits`,
+    { method: "PUT", body: JSON.stringify(payload) },
+  );
 }
 
 export interface AddTorrentOptions {
@@ -672,20 +714,29 @@ export function setLabel(id: string, label: string): Promise<{ label: string }> 
 export function reannounceTorrent(
   id: string,
 ): Promise<{ id: string; reannounced: boolean }> {
-  return Promise.resolve({ id, reannounced: false });
+  return request<{ id: string; reannounced: boolean }>(
+    `/api/torrents/${encodeURIComponent(id)}/reannounce`,
+    { method: "POST" },
+  );
 }
 
 export function recheckTorrent(
   id: string,
 ): Promise<{ id: string; rechecked: boolean }> {
-  return Promise.resolve({ id, rechecked: false });
+  return request<{ id: string; rechecked: boolean }>(
+    `/api/torrents/${encodeURIComponent(id)}/recheck`,
+    { method: "POST" },
+  );
 }
 
 export function moveTorrent(
   id: string,
   location: string,
 ): Promise<{ id: string; destination: string; moving: boolean }> {
-  return Promise.resolve({ id, destination: location, moving: false });
+  return request<{ id: string; destination: string; moving: boolean }>(
+    `/api/torrents/${encodeURIComponent(id)}/relocate`,
+    { method: "POST", body: JSON.stringify({ path: location }) },
+  );
 }
 
 // --- Push (VAPID subscriptions on the gateway) ---------------------------

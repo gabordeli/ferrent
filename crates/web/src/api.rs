@@ -14,13 +14,15 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ferrent_protocol::client::AuthClient;
 use ferrent_protocol::v1::{
-    AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, DeleteLabelRequest, GetConfigRequest,
-    GetPieceMapRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
-    GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, Label, ListLabelsRequest,
-    ListTorrentsRequest, PauseTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
+    AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, DeleteLabelRequest,
+    ForceAnnounceRequest, GetConfigRequest, GetPieceMapRequest, GetStatusRequest,
+    GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentRequest, GetTorrentTrackersRequest,
+    GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, Label, ListLabelsRequest,
+    ListTorrentsRequest, MoveTorrentRequest, PauseTorrentRequest, QueueDirection,
+    RecheckTorrentRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
     RenameTorrentFileRequest, ResumeTorrentRequest, SetConfigRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetWebSeedsRequest, SortField, Torrent,
-    TorrentState,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest, SetWebSeedsRequest,
+    SortField, Torrent, TorrentState,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -314,6 +316,262 @@ fn piece_grid(bits: &[u8], num_pieces: u32) -> (u32, Vec<u8>) {
         grid[cell as usize] = (present * 4 / (end - start).max(1)) as u8;
     }
     (have, grid)
+}
+
+/// Body of an import preview/commit.
+#[derive(Debug, Default, Deserialize)]
+pub struct ImportBody {
+    /// "deluge" or "utorrent".
+    pub source: String,
+    /// The client's state directory on the daemon host.
+    pub state_dir: String,
+    /// Where the plugin configs live; empty means next to `state_dir`.
+    #[serde(default)]
+    pub config_dir: String,
+    #[serde(default)]
+    pub options: std::collections::BTreeMap<String, String>,
+    /// Only these info hashes; empty means every candidate.
+    #[serde(default)]
+    pub info_hashes: Vec<String>,
+    /// Commit only the declared labels, no torrent.
+    #[serde(default)]
+    pub labels_only: bool,
+    /// Add the torrents paused. The UI always sends true.
+    #[serde(default = "default_true")]
+    pub paused: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `POST /api/import/preview`
+pub async fn import_preview(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Json(body): Json<ImportBody>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    let response = client
+        .import_preview(ImportPreviewRequest {
+            source: body.source,
+            state_dir: body.state_dir,
+            config_dir: body.config_dir,
+            options: body.options.into_iter().collect(),
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner();
+    let torrents: Vec<Value> = response
+        .torrents
+        .iter()
+        .map(|entry| {
+            json!({
+                "name": entry.name,
+                "info_hash": entry.info_hash,
+                "total_bytes": entry.total_bytes,
+                "label": entry.label,
+                "already_present": entry.already_present,
+                "save_path": entry.save_path,
+                "trackers": entry.trackers,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "torrents": torrents,
+        "labels": response.labels,
+        "warnings": response.warnings,
+        "present": response.present,
+    }))
+    .into_response())
+}
+
+/// `POST /api/import/state`
+pub async fn import_state(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Json(body): Json<ImportBody>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    let response = client
+        .import_state(ImportStateRequest {
+            source: body.source,
+            state_dir: body.state_dir,
+            config_dir: body.config_dir,
+            paused: body.paused,
+            info_hashes: body.info_hashes,
+            options: body.options.into_iter().collect(),
+            labels_only: body.labels_only,
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner();
+    let outcomes: Vec<Value> = response
+        .outcomes
+        .iter()
+        .map(|outcome| {
+            json!({
+                "name": outcome.name,
+                "info_hash": outcome.info_hash,
+                "status": outcome.status,
+                "detail": outcome.detail,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "outcomes": outcomes,
+        "added": response.added,
+        "skipped": response.skipped,
+        "failed": response.failed,
+        "warnings": response.warnings,
+        "labels_created": response.labels_created,
+    }))
+    .into_response())
+}
+
+/// Body of a queue move.
+#[derive(Debug, Deserialize)]
+pub struct MoveBody {
+    /// "up" or "down".
+    pub direction: String,
+}
+
+/// `POST /api/torrents/{id}/move`
+pub async fn move_torrent(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Path(id): Path<u64>,
+    Json(body): Json<MoveBody>,
+) -> Result<Response, ApiError> {
+    let direction = match body.direction.as_str() {
+        "up" => QueueDirection::Up,
+        "down" => QueueDirection::Down,
+        other => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                format!("direction must be up or down, got {other:?}"),
+            ));
+        }
+    };
+    let mut client = client(&state)?;
+    let response = client
+        .move_torrent(MoveTorrentRequest {
+            id,
+            direction: direction as i32,
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner();
+    let _ = response;
+    Ok(Json(json!({ "id": id, "moved": true })).into_response())
+}
+
+/// `POST /api/torrents/{id}/recheck`
+pub async fn recheck_torrent(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Path(id): Path<u64>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    client
+        .recheck_torrent(RecheckTorrentRequest { id })
+        .await
+        .map_err(grpc)?;
+    Ok(Json(json!({ "id": id, "rechecked": true })).into_response())
+}
+
+/// `POST /api/torrents/{id}/reannounce`
+pub async fn reannounce_torrent(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Path(id): Path<u64>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    client
+        .force_announce(ForceAnnounceRequest { id })
+        .await
+        .map_err(grpc)?;
+    Ok(Json(json!({ "id": id, "reannounced": true })).into_response())
+}
+
+/// Body of a per-torrent limit change, in KiB/s like Deluge.
+#[derive(Debug, Deserialize)]
+pub struct TorrentLimitsBody {
+    #[serde(default)]
+    pub max_download_speed: i64,
+    #[serde(default)]
+    pub max_upload_speed: i64,
+    #[serde(default)]
+    pub max_connections: i64,
+    #[serde(default)]
+    pub max_upload_slots: i64,
+}
+
+fn kib_to_bytes(value: i64) -> u64 {
+    if value <= 0 {
+        0
+    } else {
+        u64::try_from(value).unwrap_or(0) * 1024
+    }
+}
+
+/// `PUT /api/torrents/{id}/limits`
+pub async fn set_torrent_limits(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Path(id): Path<u64>,
+    Json(body): Json<TorrentLimitsBody>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    client
+        .set_torrent_limits(SetTorrentLimitsRequest {
+            id,
+            download_rate_limit: kib_to_bytes(body.max_download_speed),
+            upload_rate_limit: kib_to_bytes(body.max_upload_speed),
+            connections_limit: u32::try_from(body.max_connections.max(0)).unwrap_or(0),
+            upload_slots_limit: u32::try_from(body.max_upload_slots.max(0)).unwrap_or(0),
+            clear: false,
+        })
+        .await
+        .map_err(grpc)?;
+    Ok(Json(json!({
+        "id": id,
+        "max_download_speed": body.max_download_speed,
+        "max_upload_speed": body.max_upload_speed,
+    }))
+    .into_response())
+}
+
+/// Body of a storage move.
+#[derive(Debug, Deserialize)]
+pub struct RelocateBody {
+    /// The new save path on the daemon host.
+    pub path: String,
+}
+
+/// `POST /api/torrents/{id}/relocate`
+pub async fn relocate_torrent(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Path(id): Path<u64>,
+    Json(body): Json<RelocateBody>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    let response = client
+        .relocate_torrent(RelocateTorrentRequest {
+            id,
+            path: body.path,
+            no_recheck: false,
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner();
+    Ok(Json(json!({
+        "id": id,
+        "destination": response.save_path,
+        "moving": true,
+    }))
+    .into_response())
 }
 
 /// Body of an add.

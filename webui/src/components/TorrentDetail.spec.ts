@@ -412,14 +412,14 @@ describe("TorrentDetail", () => {
     expect(api.getTorrentOptions).toHaveBeenCalledWith(detail.id);
 
     await wrapper.findAll(".option-row input")[0].setValue(true);
-    await wrapper.findAll(".options-grid input")[0].setValue(2.5);
+    await wrapper.findAll(".options-grid input")[0].setValue(12);
     await wrapper.get(".options-panel .action.primary").trigger("click");
     await flushPromises();
 
     expect(api.setTorrentOptions).toHaveBeenCalledWith(detail.id, {
       ...torrentOptions,
       sequential_download: true,
-      stop_ratio: 2.5,
+      max_connections: 12,
     });
     expect(wrapper.emitted("toast")?.[0]).toEqual([t("toast.options")]);
   });

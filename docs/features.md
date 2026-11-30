@@ -107,11 +107,13 @@ a viselkedési korlátok a [limitations.md](limitations.md)-ben.
 
 **Kliens-rés:**
 
-- A **web UI-n** nincs Import oldal, nincs torrentenkénti queue-move, és a
-  torrent options panel több jelölője (első/utolsó darab, auto-managed,
-  ratio, connection) megjelenik, de még nem perzisztál.
-- A **GUI** torrent-név átnevezést és darabtérképet nem tud; a queue-move
-  viszont megvan (gomb + RPC + CLI).
+- A **web UI** 2026-11-30 óta tud Importot (előnézet + szüneteltetett
+  hozzáadás, Deluge és uTorrent forrással), torrentenkénti queue-move-ot, és
+  a recheck/reannounce/limits/relocate már a daemon RPC-jére megy. A torrent
+  options panelből a nem támogatott jelölők (első/utolsó darab, auto-managed,
+  ratio) kikerültek; a connection/slot limitek perzisztálnak.
+- A **GUI** torrent-név átnevezést nem tud, a darabtérkép viszont kész
+  (2026-11-30); a queue-move megvan (gomb + RPC + CLI).
 
 **Platform:**
 

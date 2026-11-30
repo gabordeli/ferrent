@@ -17,7 +17,8 @@ const emit = defineEmits<{
     payload:
       | { kind: "pause" | "resume" }
       | { kind: "remove"; removeData: boolean }
-      | { kind: "label"; label: string },
+      | { kind: "label"; label: string }
+      | { kind: "queue"; direction: "up" | "down" },
   ];
 }>();
 
@@ -59,6 +60,22 @@ function applyLabel(): void {
     </div>
 
     <div v-if="canWrite" class="selection-actions">
+      <button
+        class="action"
+        :disabled="busy"
+        :title="t('bulk.queueUp')"
+        @click="emit('action', { kind: 'queue', direction: 'up' })"
+      >
+        ↑
+      </button>
+      <button
+        class="action"
+        :disabled="busy"
+        :title="t('bulk.queueDown')"
+        @click="emit('action', { kind: 'queue', direction: 'down' })"
+      >
+        ↓
+      </button>
       <button class="action" :disabled="busy" @click="emit('action', { kind: 'pause' })">
         {{ t("bulk.pause") }}
       </button>

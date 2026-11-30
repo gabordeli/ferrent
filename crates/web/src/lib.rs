@@ -127,6 +127,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/torrents/{id}", get(api::detail).delete(api::remove))
         .route("/api/torrents/{id}/files", get(api::files))
         .route("/api/torrents/{id}/pieces", get(api::pieces))
+        .route("/api/torrents/{id}/move", post(api::move_torrent))
+        .route("/api/torrents/{id}/recheck", post(api::recheck_torrent))
+        .route(
+            "/api/torrents/{id}/reannounce",
+            post(api::reannounce_torrent),
+        )
+        .route("/api/torrents/{id}/limits", put(api::set_torrent_limits))
+        .route("/api/torrents/{id}/relocate", post(api::relocate_torrent))
+        .route("/api/import/preview", post(api::import_preview))
+        .route("/api/import/state", post(api::import_state))
         .route("/api/torrents/{id}/peers", get(api::peers))
         .route(
             "/api/torrents/{id}/trackers",

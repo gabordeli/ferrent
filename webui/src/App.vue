@@ -22,6 +22,7 @@ import type {
   TorrentFilters,
 } from "./types";
 import AddDialog from "./components/AddDialog.vue";
+import ImportSheet from "./components/ImportSheet.vue";
 import FilterBar from "./components/FilterBar.vue";
 import InstallHint from "./components/InstallHint.vue";
 import LabelsSheet from "./components/LabelsSheet.vue";
@@ -37,6 +38,7 @@ const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE = 300;
 
 const authed = ref(false);
+const importOpen = ref(false);
 const session = ref<Session | null>(null);
 const authInfo = ref<AuthInfo | null>(null);
 const authModes = ref<AuthMode[]>(["token"]);
@@ -317,12 +319,20 @@ async function runBulk(
   payload:
     | { kind: "pause" | "resume" }
     | { kind: "remove"; removeData: boolean }
-    | { kind: "label"; label: string },
+    | { kind: "label"; label: string }
+    | { kind: "queue"; direction: "up" | "down" },
 ): Promise<void> {
   if (bulkBusy.value || selectedIds.value.size === 0) return;
   bulkBusy.value = true;
   try {
     const torrentIds = [...selectedIds.value];
+    if (payload.kind === "queue") {
+      for (const id of torrentIds) {
+        await api.moveInQueue(id, payload.direction);
+      }
+      resetList();
+      return;
+    }
     const body: BulkActionPayload =
       payload.kind === "label"
         ? { action: "label", torrent_ids: torrentIds, label: payload.label }
@@ -366,6 +376,12 @@ function onDetailRemoved(id: string): void {
 
 function onAdded(): void {
   resetList();
+}
+
+function onImported(added: number): void {
+  resetList();
+  if (added > 0) void reloadLabels();
+  showToast(t("import.added", { count: added }));
 }
 
 watch(
@@ -791,6 +807,15 @@ onBeforeUnmount(() => {
         +
       </button>
       <button
+        v-if="canWrite"
+        class="icon-button"
+        :aria-label="t('import.title')"
+        :title="t('import.title')"
+        @click="importOpen = true"
+      >
+        ⇩
+      </button>
+      <button
         class="icon-button"
         :aria-label="t('header.settings')"
         :title="t('header.settings')"
@@ -923,6 +948,12 @@ onBeforeUnmount(() => {
       @updated="onDetailUpdated"
       @removed="onDetailRemoved"
       @toast="showToast"
+    />
+
+    <ImportSheet
+      v-if="importOpen"
+      @close="importOpen = false"
+      @done="onImported"
     />
 
     <AddDialog

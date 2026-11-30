@@ -1619,6 +1619,94 @@ strong.up {
   padding-top: 12px;
 }
 
+.import-sheet {
+  max-height: 82vh;
+  overflow: auto;
+}
+
+.import-source {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.import-source label,
+.import-source label span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted, #8b95a3);
+}
+
+.import-source input,
+.import-source select {
+  width: 100%;
+  margin-top: 3px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(127, 137, 152, 0.3));
+  background: var(--surface-2, rgba(127, 137, 152, 0.08));
+  color: inherit;
+  font: inherit;
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.import-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted, #8b95a3);
+}
+
+.import-warnings {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--warn, #d6a131);
+}
+
+.import-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.import-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12px;
+}
+
+.import-list .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-list .tag,
+.import-list .size,
+.import-list .present {
+  font-size: 11px;
+  color: var(--muted, #8b95a3);
+}
+
+.import-result {
+  padding-top: 8px;
+  font-size: 12px;
+}
+
 .pieces-canvas {
   display: block;
   width: 100%;

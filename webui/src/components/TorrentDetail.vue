@@ -985,43 +985,12 @@ onBeforeUnmount(() => {
                     <span>{{ t("options.sequential") }}</span>
                   </label>
                   <label class="option-row">
-                    <input
-                      v-model="options.prioritize_first_last_pieces"
-                      type="checkbox"
-                    />
-                    <span>{{ t("options.firstLast") }}</span>
-                  </label>
-                  <label class="option-row">
-                    <input v-model="options.auto_managed" type="checkbox" />
-                    <span>{{ t("options.autoManaged") }}</span>
-                  </label>
-                  <label class="option-row">
                     <input v-model="options.super_seeding" type="checkbox" />
                     <span>{{ t("options.superSeeding") }}</span>
                   </label>
-                  <label class="option-row">
-                    <input v-model="options.stop_at_ratio" type="checkbox" />
-                    <span>{{ t("options.stopAtRatio") }}</span>
-                  </label>
-                  <label class="option-row">
-                    <input
-                      v-model="options.remove_at_ratio"
-                      type="checkbox"
-                      :disabled="!options.stop_at_ratio"
-                    />
-                    <span>{{ t("options.removeAtRatio") }}</span>
-                  </label>
+                  <!-- The daemon has no ratio, auto-managed or first/last
+                       policy yet, so those toggles are gone rather than dead. -->
                   <div class="options-grid">
-                    <label>
-                      <span>{{ t("options.stopRatio") }}</span>
-                      <input
-                        v-model.number="options.stop_ratio"
-                        type="number"
-                        min="0.5"
-                        max="100"
-                        step="0.1"
-                      />
-                    </label>
                     <label>
                       <span>{{ t("options.maxConnections") }}</span>
                       <input

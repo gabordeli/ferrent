@@ -55,6 +55,9 @@ vi.mock("./api", () => {
     removeLabel: vi.fn(),
     reannounceTorrent: vi.fn(),
     moveTorrent: vi.fn(),
+    moveInQueue: vi.fn(),
+    previewImport: vi.fn(),
+    runImport: vi.fn(),
     removeTorrent: vi.fn(),
     getTorrent: vi.fn(),
     getTorrentFiles: vi.fn(),
@@ -440,7 +443,8 @@ describe("App", () => {
     const bar = wrapper.get(`section[aria-label="${t("bulk.title")}"]`);
     expect(bar.text()).toContain(t("bulk.selected", { count: 1 }));
 
-    const pauseButton = bar.findAll("button")[2];
+    // ↑ and ↓ were added in front of pause.
+    const pauseButton = bar.findAll("button")[4];
     pauseButton.element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await flushPromises();
 
@@ -450,6 +454,18 @@ describe("App", () => {
     });
     expect(wrapper.text()).toContain(t("bulk.done", { ok: 1 }));
     expect(wrapper.find(`section[aria-label="${t("bulk.title")}"]`).exists()).toBe(false);
+  });
+
+  it("moves the selection in the queue", async () => {
+    const wrapper = mountApp();
+    await flushPromises();
+    await selectFirstRow(wrapper);
+    const bar = wrapper.get(`section[aria-label="${t("bulk.title")}"]`);
+    bar.findAll("button")[2].element.dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    await flushPromises();
+    expect(api.moveInQueue).toHaveBeenCalledWith(torrent.id, "up");
   });
 
   it("selects every matching torrent", async () => {
