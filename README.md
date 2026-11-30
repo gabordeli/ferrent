@@ -70,19 +70,19 @@ Demo adatokkal (mock daemon, 4 000 torrent) egy paranccsal kipróbálható:
 [docs/demo.md](docs/demo.md). Fejlesztői környezet, tesztek:
 [docs/development.md](docs/development.md).
 
-## Jelenlegi állapot (1.0.0-rc1)
+## Jelenlegi állapot (1.0.0)
 
-Az első kiadásjelölt elkészült: `.deb` (amd64 + arm64) és GUI AppImage a
-GitHub Release-en, a szerveren telepítve, a Deluge-ből importált 918
-torrenttel, a laptop GUI-ból menedzselve. A mérés és az ismert hibák:
-[docs/measurements/v1-rc1.md](docs/measurements/v1-rc1.md), illetve
+Az **1.0.0** kiadás él: `.deb` (amd64 + arm64) és GUI AppImage a GitHub
+Release-en, aláírt APT repó a Pages-en, a szerveren és a laptopon telepítve,
+a Deluge-ből importált torrentekkel és címkékkel. A mérés és az ismert
+hibák: [docs/measurements/v1-rc1.md](docs/measurements/v1-rc1.md), illetve
 [docs/limitations.md](docs/limitations.md).
 
 - 4 000 torrent betölthető; a state mirror és a gRPC API a 4 000 soros
   terhelés alatt is a keretben marad
   ([mérés](docs/measurements/mvp.md)).
-- A repó egyelőre **privát**; a nyilvános kiadás kapuja hónapokig tartó
-  éles torrentes futás, közben a Bugsinkben látszó hibák javításával.
+- A repó nyilvános; a hibák a Bugsinkben látszanak, a javítások dev
+  builddel mennek ki (`packaging/debian/laptop-update.sh`), kiadás a `v*` tag.
 
 ## Dokumentáció
 

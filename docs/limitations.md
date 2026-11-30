@@ -1,6 +1,6 @@
 # Ismert korlátok
 
-Ezek a korlátok az 1.0.0-rc1 állapotra érvényesek; a mérés és a nyitott
+Ezek a korlátok az 1.0.0 állapotra érvényesek; a mérés és a nyitott
 hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.md).
 
 ## Funkcióhiány

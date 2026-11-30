@@ -106,7 +106,7 @@ A csatlakozott peer-ek (végpont, kliens, haladás, sebességek). Üres listán�
 ```text
 $ ferrent-cli status
 server:      https://192.168.2.27:50051
-daemon:      ferrent 1.0.0-rc1
+daemon:      ferrent 1.0.0
 uptime:      52m 16s
 torrents:    918 (0 active, 918 paused, 0 error)
 rate:        0 B/s down / 0 B/s up
