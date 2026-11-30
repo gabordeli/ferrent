@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import * as api from "../api";
 import { trapFocus } from "../focus";
@@ -10,7 +10,6 @@ import {
   formatRate,
   stateClass,
 } from "../format";
-import { nextTick } from "vue";
 import { locale, stateLabel, t } from "../i18n";
 import type {
   FilePriorityPayload,
@@ -47,6 +46,13 @@ const pieces = ref<TorrentPieces | null>(null);
 const piecesCanvas = ref<HTMLCanvasElement | null>(null);
 let piecesTimer: ReturnType<typeof setInterval> | null = null;
 
+function pieceColor(level: number): string {
+  if (level >= 4) return "#22c55e";
+  if (level === 3) return "rgba(34, 197, 94, 0.72)";
+  if (level > 0) return "rgba(34, 197, 94, 0.42)";
+  return "rgba(127, 137, 152, 0.18)";
+}
+
 function drawPieces() {
   const canvas = piecesCanvas.value;
   const data = pieces.value;
@@ -63,14 +69,7 @@ function drawPieces() {
   const cellHeight = height / data.rows;
   for (let index = 0; index < data.grid.length; index += 1) {
     const level = data.grid[index] ?? 0;
-    context.fillStyle =
-      level >= 4
-        ? "#22c55e"
-        : level === 3
-          ? "rgba(34, 197, 94, 0.72)"
-          : level > 0
-            ? "rgba(34, 197, 94, 0.42)"
-            : "rgba(127, 137, 152, 0.18)";
+    context.fillStyle = pieceColor(level);
     context.fillRect(
       (index % data.columns) * cellWidth,
       Math.floor(index / data.columns) * cellHeight,

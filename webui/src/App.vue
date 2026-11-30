@@ -327,9 +327,9 @@ async function runBulk(
   try {
     const torrentIds = [...selectedIds.value];
     if (payload.kind === "queue") {
-      for (const id of torrentIds) {
-        await api.moveInQueue(id, payload.direction);
-      }
+      await Promise.all(
+        torrentIds.map((id) => api.moveInQueue(id, payload.direction)),
+      );
       resetList();
       return;
     }
@@ -378,10 +378,14 @@ function onAdded(): void {
   resetList();
 }
 
-function onImported(added: number): void {
-  resetList();
-  if (added > 0) void reloadLabels();
-  showToast(t("import.added", { count: added }));
+function onImported(payload: { added: number; labels: number }): void {
+  if (payload.added > 0) resetList();
+  if (payload.labels > 0) void reloadLabels();
+  showToast(
+    payload.added > 0
+      ? t("import.added", { count: payload.added })
+      : t("import.labelsCreated", { count: payload.labels }),
+  );
 }
 
 watch(

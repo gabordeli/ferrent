@@ -9,7 +9,8 @@ import type { ImportPreview, ImportResult } from "../types";
 
 const emit = defineEmits<{
   close: [];
-  done: [added: number];
+  /// Fired when a run changed something: torrents added and labels created.
+  done: [payload: { added: number; labels: number }];
 }>();
 
 const closeButton = ref<HTMLButtonElement | null>(null);
@@ -62,8 +63,8 @@ async function loadPreview(): Promise<void> {
         .filter((entry) => !entry.already_present)
         .map((entry) => entry.info_hash),
     );
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : t("toast.error");
+  } catch (error_) {
+    error.value = error_ instanceof Error ? error_.message : t("toast.error");
   } finally {
     busy.value = false;
   }
@@ -80,11 +81,14 @@ async function run(labelsOnly: boolean): Promise<void> {
       info_hashes: labelsOnly ? [] : [...selected.value],
       labels_only: labelsOnly,
     });
-    if (result.value.labels_created || result.value.added) {
-      emit("done", result.value.added);
+    if (result.value.labels_created > 0 || result.value.added > 0) {
+      emit("done", {
+        added: result.value.added,
+        labels: result.value.labels_created,
+      });
     }
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : t("toast.error");
+  } catch (error_) {
+    error.value = error_ instanceof Error ? error_.message : t("toast.error");
   } finally {
     busy.value = false;
   }

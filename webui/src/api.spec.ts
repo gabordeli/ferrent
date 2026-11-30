@@ -29,7 +29,10 @@ import {
   listTorrents,
   login,
   logout,
+  moveInQueue,
   moveTorrent,
+  previewImport,
+  runImport,
   pauseSession,
   pauseTorrent,
   queueTorrent,
@@ -351,6 +354,46 @@ describe("gateway compatibility shims", () => {
     });
     expect(calls.at(-1)?.url).toBe("/api/torrents/7/relocate");
     expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({ path: "/data" });
+  });
+
+  it("posts the import preview and commit bodies", async () => {
+    mockFetch({ torrents: [], labels: [], warnings: [], present: 0 });
+    await expect(
+      previewImport({
+        source: "deluge",
+        state_dir: "/srv/state",
+        config_dir: "/srv/config",
+      }),
+    ).resolves.toMatchObject({ present: 0 });
+    expect(calls[0].url).toBe("/api/import/preview");
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({
+      source: "deluge",
+      state_dir: "/srv/state",
+      paused: true,
+    });
+
+    mockFetch({ added: 1, skipped: 0, failed: 0, outcomes: [], warnings: [], labels_created: 0 });
+    await expect(
+      runImport({
+        source: "deluge",
+        state_dir: "/srv/state",
+        config_dir: "",
+        info_hashes: ["aa"],
+        labels_only: true,
+      }),
+    ).resolves.toMatchObject({ added: 1 });
+    expect(calls[0].url).toBe("/api/import/state");
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({
+      info_hashes: ["aa"],
+      labels_only: true,
+    });
+  });
+
+  it("moves a torrent in the queue", async () => {
+    mockFetch({ id: "7", moved: true });
+    await expect(moveInQueue("7", "up")).resolves.toEqual({ id: "7", moved: true });
+    expect(calls[0].url).toBe("/api/torrents/7/move");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ direction: "up" });
   });
 
   it("only accepts magnet URLs from the URL field", async () => {
