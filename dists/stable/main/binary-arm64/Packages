@@ -1,17 +1,17 @@
 Package: ferrent
-Version: 1.0.0-1
+Version: 1.1.0-1
 Architecture: arm64
 Maintainer: Gabor Deli <gabor.deli@gmail.com>
-Installed-Size: 173491
+Installed-Size: 174653
 Depends: adduser, init-system-helpers, libc6 (>= 2.34), libssl3 (>= 3.0.0), libstdc++6:arm64
 Breaks: ferrentd (<= 0.1.2-1)
 Replaces: ferrentd (<= 0.1.2-1)
 Provides: ferrentd
-Filename: pool/main/f/ferrent/ferrent_1.0.0-1_arm64.deb
-Size: 26492304
-MD5sum: aa98cb8f0df72c0edf36f4b1923cb577
-SHA1: 5346b44a2bf73830629f99357a94d45dae75ca04
-SHA256: 1a797567d837e1c61f59d8a5708d9690891054184ca06f9f9d69f935704fed5c
+Filename: pool/main/f/ferrent/ferrent_1.1.0-1_arm64.deb
+Size: 26591180
+MD5sum: ff228c6e3136646a1734fd2bb4e0b124
+SHA1: e707bb4a6a921425b5a6ad3505b0b0c7421edee1
+SHA256: d687e794ce5a2d347181f32ec542d704800ba84b4d3868df3565f73387e4b68c
 Section: net
 Priority: optional
 Homepage: https://cirice-gitlab.ddns.net/gabor/ferrent
