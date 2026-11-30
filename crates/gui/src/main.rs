@@ -30,6 +30,7 @@ use ferrent_gui::table::{
 };
 use ferrent_gui::theme;
 use ferrent_gui::tracker;
+use ferrent_gui::update;
 use ferrent_protocol::client::AuthClient;
 /// The import preview tuple: torrents, labels, warnings, present count.
 type ImportPreviewData = (
@@ -224,6 +225,10 @@ enum Message {
     FileDropped(PathBuf),
     /// Positional arguments another GUI process handed over (it exited).
     InstancePaths(Vec<PathBuf>),
+    /// The website's published release, when the check succeeded.
+    VersionChecked(Option<update::Release>),
+    /// Open the download page for the published release.
+    OpenUpdate,
     OpenServers,
     OpenSettings,
     OpenStorage,
@@ -525,6 +530,8 @@ struct App {
     stats: Option<connection::StatsSnapshot>,
     /// Result of the last incoming-port self-test, shown on the connection tab.
     port_test: Option<connection::PortTest>,
+    /// The website's published release when it is newer than this binary.
+    update: Option<update::Release>,
     /// Download/upload pairs from the last five minutes, one per poll.
     rate_history: std::collections::VecDeque<(f32, f32)>,
     activity: ActivityLog,
@@ -639,6 +646,7 @@ impl Default for App {
             web_seeds: Vec::new(),
             stats: None,
             port_test: None,
+            update: None,
             rate_history: std::collections::VecDeque::new(),
             activity: ActivityLog::new(),
             modifiers: Modifiers::empty(),
@@ -1129,6 +1137,24 @@ impl App {
             Message::ToggleSearch => self.toggle_search(),
             Message::TorrentAdded(result) => self.torrent_added(result),
             Message::FileDropped(path) => self.file_dropped(path),
+            Message::VersionChecked(release) => {
+                self.update = release;
+                Task::none()
+            }
+            Message::OpenUpdate => {
+                if let Some(release) = &self.update {
+                    let url = release.download.clone();
+                    std::thread::spawn(move || {
+                        let opener = if cfg!(target_os = "macos") {
+                            "open"
+                        } else {
+                            "xdg-open"
+                        };
+                        let _ = std::process::Command::new(opener).arg(url).spawn();
+                    });
+                }
+                Task::none()
+            }
             Message::InstancePaths(paths) => {
                 if let Some(path) = paths.into_iter().find(|path| {
                     path.extension()
@@ -2105,6 +2131,10 @@ impl App {
                     self.load_labels(),
                     self.schedule_poll(),
                     self.load_disks(),
+                    Task::perform(
+                        update::check(env!("CARGO_PKG_VERSION")),
+                        Message::VersionChecked,
+                    ),
                 ])
             }
             Err(error) => {
@@ -3967,6 +3997,7 @@ impl App {
             ]
             .spacing(12)
             .align_y(iced::Alignment::Center),
+            portmap_line(self.server_status.as_ref()),
             text(i18n::t("Network")).size(12).color(theme::text()),
             field(ConfigField::ProxyType),
             row![field(ConfigField::ProxyHost), field(ConfigField::ProxyPort),].spacing(10),
@@ -7619,6 +7650,7 @@ impl App {
                 text(i18n::t_fmt("{} torrents", &[&total.to_string()]))
                     .size(11)
                     .color(theme::text_secondary()),
+                update_badge(self.update.as_ref()),
                 port_badge(self.server_status.as_ref()),
                 scheduler_icon(self.server_status.as_ref()),
             ]
@@ -7681,6 +7713,62 @@ fn port_test_line(test: Option<&connection::PortTest>) -> Element<'static, Messa
 }
 
 /// The status bar's incoming-port badge: colour is the reachability verdict.
+/// Shown only when the website publishes a newer release than this binary.
+fn update_badge(release: Option<&update::Release>) -> Element<'static, Message> {
+    let Some(release) = release else {
+        return iced::widget::Space::new(Length::Fixed(0.0), Length::Fixed(0.0)).into();
+    };
+    button(
+        tooltip(
+            text(i18n::t_fmt("{} is available", &[&release.version]))
+                .size(11)
+                .color(theme::success()),
+            text(i18n::t("Download the new version"))
+                .size(11)
+                .color(theme::text()),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
+        .style(tooltip_style),
+    )
+    .on_press(Message::OpenUpdate)
+    .padding([2, 8])
+    .into()
+}
+
+/// The router's own answer: UPnP/NAT-PMP either opened the port or did not.
+fn portmap_line(status: Option<&ServerStatus>) -> Element<'static, Message> {
+    let (label, color) = match status {
+        None => (
+            i18n::t("Port mapping: unknown").to_owned(),
+            theme::text_muted(),
+        ),
+        Some(status) if !status.portmap_enabled => (
+            i18n::t("Port mapping: off in the config (upnp / natpmp)").to_owned(),
+            theme::text_muted(),
+        ),
+        Some(status) if !status.portmap_error.is_empty() => (
+            i18n::t_fmt(
+                "Port mapping failed ({}): {}",
+                &[&status.portmap_transport, &status.portmap_error],
+            ),
+            theme::error(),
+        ),
+        Some(status) if status.portmap_port > 0 => (
+            i18n::t_fmt(
+                "Port mapping: {} opened :{}",
+                &[&status.portmap_transport, &status.portmap_port.to_string()],
+            ),
+            theme::success(),
+        ),
+        Some(_) => (
+            i18n::t("Port mapping: no answer from the router yet").to_owned(),
+            theme::paused(),
+        ),
+    };
+    text(label).size(11).color(color).into()
+}
+
 fn port_badge(status: Option<&ServerStatus>) -> Element<'static, Message> {
     let (color, hint) = match status {
         None => (theme::text_muted(), i18n::t("Incoming port: unknown")),

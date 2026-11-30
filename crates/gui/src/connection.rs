@@ -104,6 +104,14 @@ pub struct ServerStatus {
     pub has_incoming_connections: bool,
     /// Configured incoming port; `0` means the engine default.
     pub configured_listen_port: u32,
+    /// "upnp" or "natpmp" when libtorrent mapped the port, empty otherwise.
+    pub portmap_transport: String,
+    /// The external port the router opened; `0` when no mapping succeeded.
+    pub portmap_port: u32,
+    /// The last mapping failure, empty after a successful mapping.
+    pub portmap_error: String,
+    /// Whether the config asked for UPnP/NAT-PMP at all.
+    pub portmap_enabled: bool,
 }
 
 /// Result of the daemon's connection self-test.
@@ -184,6 +192,10 @@ pub async fn status(client: &AuthClient) -> Result<ServerStatus, String> {
         listen_port: response.listen_port,
         has_incoming_connections: response.has_incoming_connections,
         configured_listen_port: response.configured_listen_port,
+        portmap_transport: response.portmap_transport,
+        portmap_port: response.portmap_port,
+        portmap_error: response.portmap_error,
+        portmap_enabled: response.portmap_enabled,
     })
 }
 

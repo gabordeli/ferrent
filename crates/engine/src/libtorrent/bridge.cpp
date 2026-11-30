@@ -121,6 +121,15 @@ struct Session::Impl {
     // "downloading" at 0 % when it cannot write a piece, so without this the
     // client looks like a dead swarm instead of a broken disk or permission.
     std::map<uint64_t, WriteError> write_errors;
+    // The last UPnP/NAT-PMP outcome: libtorrent maps the incoming port on its
+    // own, and "no incoming connections" alone cannot tell a closed router
+    // from a mapping that was never made.
+    struct PortMapping {
+        std::string transport;
+        int external_port = 0;
+        std::string error;
+    };
+    PortMapping portmap;
     std::vector<std::string> default_trackers;
     bool seed_mode;
     uint64_t next_id = 1;
@@ -144,7 +153,8 @@ struct Session::Impl {
         pack.set_int(
             lt::settings_pack::alert_mask,
             static_cast<int>(lt::alert_category::status | lt::alert_category::error |
-                             lt::alert_category::storage));
+                             lt::alert_category::storage |
+                             lt::alert_category::port_mapping));
         pack.set_int(lt::settings_pack::download_rate_limit, clamp_rate(download_rate_limit));
         pack.set_int(lt::settings_pack::upload_rate_limit, clamp_rate(upload_rate_limit));
         // Head-room for the 10 000-torrent soak: libtorrent queues anything above
@@ -606,6 +616,9 @@ FfiNetworkStatus Session::network_status() const {
     FfiNetworkStatus out{};
     out.listen_port = impl_->session.listen_port();
     out.has_incoming_connections = impl_->session.status().has_incoming_connections;
+    out.portmap_transport = rust::String(impl_->portmap.transport);
+    out.portmap_port = static_cast<uint16_t>(impl_->portmap.external_port);
+    out.portmap_error = rust::String(impl_->portmap.error);
     return out;
 }
 
@@ -796,6 +809,21 @@ rust::Vec<FfiEvent> Session::poll_events() {
     rust::Vec<FfiEvent> events;
     events.reserve(alerts.size());
     for (lt::alert *alert : alerts) {
+        if (auto *mapped = lt::alert_cast<lt::portmap_alert>(alert)) {
+            impl_->portmap.transport = mapped->map_transport == lt::portmap_transport::upnp
+                                            ? "upnp"
+                                            : "natpmp";
+            impl_->portmap.external_port = static_cast<int>(mapped->external_port);
+            impl_->portmap.error.clear();
+            continue;
+        }
+        if (auto *map_failed = lt::alert_cast<lt::portmap_error_alert>(alert)) {
+            impl_->portmap.transport = map_failed->map_transport == lt::portmap_transport::upnp
+                                            ? "upnp"
+                                            : "natpmp";
+            impl_->portmap.error = map_failed->error.message();
+            continue;
+        }
         if (auto *state = lt::alert_cast<lt::state_changed_alert>(alert)) {
             if (auto id = impl_->id_for(state->handle)) {
                 events.push_back(FfiEvent{kEventStateChanged, *id,

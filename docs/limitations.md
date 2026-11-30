@@ -12,14 +12,16 @@ hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.md).
   [docs/utorrent-migration.md](utorrent-migration.md)).
 - Nincs torrent-név-átnevezés (a fájlnév-átnevezés kész), és nincs
   darabtérkép nézet (GUI/web/CLI).
-- Nincs port-teszt, random port és UPnP mapping státusz; a config
-  kapcsolói megvannak.
+- Nincs random port; a port-teszt (Connection fül) és az UPnP/NAT-PMP
+  mapping státusz kész, a config `upnp`/`natpmp` kapcsolói élnek.
 - Nincs SMTP e-mail értesítés (webhook, Telegram és Web Push van); v1-ben
   nem cél.
 - A web UI a desktop GUI funkcionalitásának egy részét fedi le
   ([docs/web-api.md](web-api.md)): nincs Import oldal és torrentenkénti
   queue-move; a torrent options panel több jelölője még nem perzisztál.
-- Nincs in-app auto-update (APT repó és NSIS telepítő van).
+- Az in-app frissítés csak **jelzés**: a GUI a weboldal `version.json`-ját
+  nézi és badge-et mutat, de nem telepít (APT repó, AppImage és NSIS a
+  telepítési út).
 
 ## Viselkedés
 

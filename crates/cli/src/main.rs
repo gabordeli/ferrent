@@ -1201,6 +1201,10 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     "configured_listen_port": status.configured_listen_port,
                     "listening": listening,
                     "has_incoming_connections": inbound,
+                    "portmap_transport": status.portmap_transport,
+                    "portmap_port": status.portmap_port,
+                    "portmap_error": status.portmap_error,
+                    "portmap_enabled": status.portmap_enabled,
                 });
                 if let Some(probe) = &probe {
                     value["detail"] = json!(probe.detail);
@@ -1234,6 +1238,25 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                         "yes (a peer connected from outside)"
                     } else {
                         "none yet (check the router forward)"
+                    }
+                );
+                println!(
+                    "{:<12}{}",
+                    "mapping:",
+                    if !status.portmap_enabled {
+                        "off (upnp / natpmp)".to_owned()
+                    } else if !status.portmap_error.is_empty() {
+                        format!(
+                            "{} failed: {}",
+                            status.portmap_transport, status.portmap_error
+                        )
+                    } else if status.portmap_port > 0 {
+                        format!(
+                            "{} opened :{}",
+                            status.portmap_transport, status.portmap_port
+                        )
+                    } else {
+                        "no answer from the router yet".to_owned()
                     }
                 );
                 if let Some(probe) = &probe {

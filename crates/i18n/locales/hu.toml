@@ -477,6 +477,13 @@
 "state {}" = "állapot: {}"
 
 # --- Incoming port (Settings → Connection, status bar badge) ---
+"{} is available" = "{} elérhető"
+"Download the new version" = "Az új verzió letöltése"
+"Port mapping: unknown" = "Port mapping: ismeretlen"
+"Port mapping: off in the config (upnp / natpmp)" = "Port mapping: kikapcsolva a configban (upnp / natpmp)"
+"Port mapping failed ({}): {}" = "Port mapping hiba ({}): {}"
+"Port mapping: {} opened :{}" = "Port mapping: {} megnyitotta: :{}"
+"Port mapping: no answer from the router yet" = "Port mapping: a router még nem válaszolt"
 "Incoming port (TCP+UDP)" = "Bejövő port (TCP+UDP)"
 "0 = engine default" = "0 = motor alapértelmezés"
 "Test port" = "Port tesztelése"

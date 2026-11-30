@@ -233,6 +233,13 @@ message GetStatusResponse {
   bool has_incoming_connections = 23;
   // Configured incoming port; `0` means libtorrent's default is in use.
   uint32 configured_listen_port = 24;
+  // UPnP/NAT-PMP: "upnp" or "natpmp" when libtorrent mapped the port, empty
+  // when it has not (yet); portmap_error carries the last failure.
+  string portmap_transport = 25;
+  uint32 portmap_port = 26;
+  string portmap_error = 27;
+  // Whether the config asked for UPnP/NAT-PMP mapping at all.
+  bool portmap_enabled = 28;
 }
 
 // Request for the connection self-test.

@@ -53,7 +53,7 @@ impl ConfigStore {
         } else {
             String::new()
         };
-        let file = FileConfig::parse(&raw)?;
+        let file = FileConfig::parse(&raw).map_err(|error| error.with_path(&path))?;
         Ok(Self {
             current: ArcSwap::from_pointee(Snapshot {
                 file,
@@ -108,7 +108,7 @@ impl ConfigStore {
             .apply_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let next = FileConfig::parse(text)?;
+        let next = FileConfig::parse(text).map_err(|error| error.with_path(&self.path))?;
         let current = self.current.load();
         if current.revision != expected_revision {
             return Err(ConfigError::RevisionConflict {

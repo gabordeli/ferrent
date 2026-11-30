@@ -277,7 +277,7 @@ pub struct TorrentPeerInfo {
 /// These answer "is the incoming port usable?" without asking an external
 /// service: the engine knows which port it really bound and whether a peer ever
 /// connected from the outside.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NetworkStatus {
     /// The port the session actually listens on; `0` when it is not listening.
     pub listen_port: u16,
@@ -286,6 +286,12 @@ pub struct NetworkStatus {
     /// A true value proves the port forward (and the firewall) let a stranger
     /// in; false is inconclusive on a quiet swarm.
     pub has_incoming_connections: bool,
+    /// `upnp` or `natpmp` when libtorrent mapped the port; empty otherwise.
+    pub portmap_transport: String,
+    /// The external port the router opened; `0` when no mapping succeeded.
+    pub portmap_port: u16,
+    /// The last mapping failure, empty after a successful mapping.
+    pub portmap_error: String,
 }
 
 /// One tracker announce entry.

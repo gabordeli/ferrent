@@ -612,13 +612,7 @@ impl Default for QueueConfig {
 impl FileConfig {
     /// Parses and validates a configuration document.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let file: Self = toml::from_str(text).map_err(|error| {
-            let message = error.to_string();
-            match misplaced_section_hint(&message) {
-                Some(hint) => ConfigError::invalid(format!("{message}\n{hint}")),
-                None => ConfigError::Parse(error),
-            }
-        })?;
+        let file: Self = toml::from_str(text).map_err(ConfigError::parse)?;
         file.validate()?;
         Ok(file)
     }
@@ -779,27 +773,54 @@ fn env_path(env: &BTreeMap<String, String>, key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Fields that live in a section but are easy to write at the document root.
+/// `field -> [sections]`, derived from the default document.
 ///
 /// `toml` reports `unknown field` without naming the section, which sends
 /// people looking for a missing feature instead of a misplaced line
-/// (FERRENT-8: a root-level `temp_dir`).
-const SECTION_SCOPED: &[(&str, &str)] = &[
-    ("temp_dir", "session"),
-    ("seed_mode", "session"),
-    ("default_trackers", "session"),
-    ("active_downloads", "session"),
-    ("active_seeds", "session"),
-    ("active_limit", "session"),
-];
+/// (FERRENT-8: a root-level `encryption`). Deriving the map from the schema
+/// keeps the hint correct when a setting is added, unlike a hand-kept list.
+fn section_scoped_fields() -> Vec<(String, Vec<String>)> {
+    // JSON keeps `null`s, so a field whose default is `None` still appears
+    // here; the TOML serializer would drop it.
+    let Ok(document) = serde_json::to_value(FileConfig::default()) else {
+        return Vec::new();
+    };
+    let Some(root) = document.as_object() else {
+        return Vec::new();
+    };
+    let mut fields: Vec<(String, Vec<String>)> = Vec::new();
+    for (section, value) in root {
+        let Some(table) = value.as_object() else {
+            continue;
+        };
+        for field in table.keys() {
+            match fields.iter_mut().find(|(name, _)| name == field) {
+                Some((_, sections)) => sections.push(section.clone()),
+                None => fields.push((field.clone(), vec![section.clone()])),
+            }
+        }
+    }
+    fields
+}
 
-fn misplaced_section_hint(message: &str) -> Option<String> {
+/// Names the section a misplaced root-level key belongs to.
+#[must_use]
+pub(crate) fn misplaced_section_hint(message: &str) -> Option<String> {
     let field = message.split("unknown field `").nth(1)?.split('`').next()?;
-    let (_, section) = SECTION_SCOPED.iter().find(|(name, _)| *name == field)?;
-    Some(format!(
-        "hint: `{field}` belongs to the [{section}] section, for example\n\
-         [{section}]\n{field} = ..."
-    ))
+    let fields = section_scoped_fields();
+    let (_, sections) = fields.iter().find(|(name, _)| name == field)?;
+    let list: Vec<String> = sections.iter().map(|name| format!("[{name}]")).collect();
+    Some(match list.as_slice() {
+        [only] => format!(
+            "hint: `{field}` belongs to the {only} section, for example\n\
+             {only}\n{field} = ..."
+        ),
+        many => format!(
+            "hint: `{field}` is a section key, not a root key (one of {}), for example\n\
+             [network]\n{field} = ...",
+            many.join(", ")
+        ),
+    })
 }
 
 fn validate_bind(bind: &str) -> Result<(), ConfigError> {
@@ -878,6 +899,21 @@ mod tests {
         let file = FileConfig::parse("[session]\ntemp_dir = \"/tmp/x\"\n")
             .expect("the section-scoped key is accepted");
         assert_eq!(file.session.temp_dir.as_deref(), Some("/tmp/x"));
+    }
+
+    #[test]
+    fn a_parse_error_names_the_file_and_the_section() {
+        // FERRENT-8: `encryption` written at the document root. The hint
+        // used to be a hand-kept list and it missed this key.
+        let error = FileConfig::parse("data_dir = \"/data\"\nencryption = \"forced\"\n")
+            .expect_err("a root-level encryption is rejected");
+        let text = error
+            .with_path(Path::new("/etc/ferrent/config.toml"))
+            .to_string();
+        assert!(text.contains("/etc/ferrent/config.toml"), "{text}");
+        assert!(text.contains("unknown field `encryption`"), "{text}");
+        assert!(text.contains("[network]"), "{text}");
+        assert!(text.contains("encryption = ..."), "{text}");
     }
 
     #[test]

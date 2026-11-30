@@ -22,9 +22,12 @@ ferrent-telemetry = { path = "../telemetry" }
 ferrent-i18n = { path = "../i18n" }
 chrono = "0.4.45"
 iced = { version = "0.13", features = ["canvas", "image", "tokio"] }
+# The update check fetches one small JSON file from the project site.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
 toml = "0.8"
 toml_edit = "0.22"

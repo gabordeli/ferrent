@@ -76,6 +76,12 @@ pub(crate) mod ffi {
     struct FfiNetworkStatus {
         listen_port: u16,
         has_incoming_connections: bool,
+        /// "upnp", "natpmp", or empty when no mapping was attempted yet.
+        portmap_transport: String,
+        /// The external port the router opened; 0 when unknown.
+        portmap_port: u16,
+        /// The last mapping failure; empty after a successful mapping.
+        portmap_error: String,
     }
 
     unsafe extern "C++" {

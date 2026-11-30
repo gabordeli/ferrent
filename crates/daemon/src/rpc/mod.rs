@@ -1761,6 +1761,14 @@ impl Ferrent for FerrentService {
             listen_port: u32::from(network.listen_port),
             has_incoming_connections: network.has_incoming_connections,
             configured_listen_port: u32::from(configured_listen_port),
+            portmap_transport: network.portmap_transport,
+            portmap_port: u32::from(network.portmap_port),
+            portmap_error: network.portmap_error,
+            portmap_enabled: self
+                .state
+                .config
+                .resolved()
+                .is_ok_and(|config| config.network.upnp || config.network.natpmp),
         }))
     }
 
@@ -2220,7 +2228,7 @@ fn engine_status(error: EngineError) -> Status {
 fn config_status(error: ConfigError) -> Status {
     match &error {
         ConfigError::RevisionConflict { .. } => Status::aborted(error.to_string()),
-        ConfigError::Parse(_) | ConfigError::Invalid(_) => {
+        ConfigError::Parse { .. } | ConfigError::Invalid(_) => {
             Status::invalid_argument(error.to_string())
         }
         ConfigError::Io { .. } => Status::internal(error.to_string()),

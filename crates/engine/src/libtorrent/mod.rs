@@ -810,6 +810,9 @@ fn run_worker(
                 let _ = reply.send(crate::NetworkStatus {
                     listen_port: status.listen_port,
                     has_incoming_connections: status.has_incoming_connections,
+                    portmap_transport: status.portmap_transport,
+                    portmap_port: status.portmap_port,
+                    portmap_error: status.portmap_error,
                 });
             }
             Ok(Command::SetSettings { settings, reply }) => {

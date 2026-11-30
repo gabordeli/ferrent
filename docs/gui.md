@@ -73,6 +73,18 @@ kerülnek be, a felület és az RPC változatlan marad.
    a hiányzó címkéket létrehozza, a torrenteket **paused** állapotban tartja;
    a meglévőket kihagyja. Az eredmény torrentenként: hozzáadva / kihagyva /
    hiba, a forrás figyelmeztetései alatta.
+A **Beállítások → Kapcsolat** fül a bejövő port alatt a **port mapping**
+sorát is mutatja: `UPnP/NAT-PMP` megnyitotta-e a portot (és melyik külső
+porton), a legutóbbi mapping-hiba szövegét, vagy hogy a router még nem
+válaszolt. A `ferrent-cli net` ugyanezt `mapping:` sorként írja ki; a GUI a
+hibát pirossal, a sikeres mappinget zölddel jelzi.
+
+A státuszsávban **frissítés-jelzés** is megjelenik: a GUI csatlakozás után
+egyszer letölti a weboldal `version.json`-ját, és ha a közzétett verzió
+nagyobb a futó binárisénál, egy „… elérhető" gomb jelenik meg (kattintásra a
+letöltési oldalt nyitja `xdg-open`-nal). Telepíteni nem tud — az APT/AppImage
+marad az út.
+
 5. **Címkék importálása** — a forrás `label.conf`-jában deklarált **összes**
    címkét létrehozza a színével együtt, torrent hozzáadása nélkül (az import
    előtt is futtatható). Az előnézet után a forráskártya azt is kiírja,

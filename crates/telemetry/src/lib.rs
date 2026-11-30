@@ -26,7 +26,36 @@ pub fn init(service: &str) -> sentry::ClientInitGuard {
     sentry::configure_scope(|scope| {
         scope.set_tag("service", service.to_owned());
     });
+    install_panic_location();
     guard
+}
+
+/// Sentry's panic integration reports the payload, but the release binaries
+/// are stripped, so every frame is `<unknown>` (FERRENT-11). The panic
+/// location is the one thing that still says where it happened: tag the scope
+/// and let the installed hook capture the event as usual.
+fn install_panic_location() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        if let Some(location) = panic.location() {
+            let at = panic_location(location);
+            sentry::configure_scope(|scope| {
+                scope.set_tag("panic_location", at.clone());
+                scope.set_extra("panic_location", at.clone().into());
+            });
+        }
+        previous(panic);
+    }));
+}
+
+/// `file:line:column` for a panic location, the value the event carries.
+fn panic_location(location: &std::panic::Location<'_>) -> String {
+    format!(
+        "{}:{}:{}",
+        location.file(),
+        location.line(),
+        location.column()
+    )
 }
 
 /// Captures a fatal or otherwise actionable error.
@@ -71,6 +100,17 @@ pub fn flush() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panic_location_names_the_file_and_line() {
+        #[track_caller]
+        fn here() -> &'static std::panic::Location<'static> {
+            std::panic::Location::caller()
+        }
+        let at = panic_location(here());
+        assert!(at.starts_with("crates/telemetry/src/lib.rs:"), "{at}");
+        assert_eq!(at.split(':').count(), 3, "file:line:column: {at}");
+    }
 
     #[test]
     fn expected_conditions_are_recognised() {
