@@ -683,6 +683,7 @@ async fn deluge_import_previews_then_commits_paused() {
             paused: true,
             info_hashes: Vec::new(),
             options: std::collections::HashMap::new(),
+            labels_only: false,
         })
         .await
         .expect("import")
@@ -690,6 +691,10 @@ async fn deluge_import_previews_then_commits_paused() {
     assert_eq!(imported.added, 2);
     assert_eq!(imported.skipped, 0);
     assert_eq!(imported.failed, 0);
+    assert_eq!(
+        imported.labels_created, 2,
+        "the declared labels come with the import"
+    );
 
     // The same directory again: everything is deduplicated by info hash.
     let again = client
@@ -700,6 +705,7 @@ async fn deluge_import_previews_then_commits_paused() {
             paused: true,
             info_hashes: Vec::new(),
             options: std::collections::HashMap::new(),
+            labels_only: false,
         })
         .await
         .expect("second import")
@@ -707,6 +713,25 @@ async fn deluge_import_previews_then_commits_paused() {
     assert_eq!(again.added, 0);
     assert_eq!(again.skipped, 2);
     assert_eq!(again.failed, 0);
+    assert_eq!(again.labels_created, 0, "the labels already exist");
+
+    // A labels-only run adds nothing, but still reports the label state.
+    let labels_only = client
+        .import_state(ImportStateRequest {
+            source: "deluge".to_owned(),
+            state_dir: state_dir.clone(),
+            config_dir: String::new(),
+            paused: true,
+            info_hashes: Vec::new(),
+            options: std::collections::HashMap::new(),
+            labels_only: true,
+        })
+        .await
+        .expect("labels only")
+        .into_inner();
+    assert!(labels_only.outcomes.is_empty(), "no torrent is touched");
+    assert_eq!(labels_only.added, 0);
+    assert_eq!(labels_only.labels_created, 0);
 
     let list = wait_for_list(&mut client, 2, true).await;
     assert_eq!(list.torrents.len(), 2);
@@ -771,6 +796,7 @@ async fn import_state_adds_only_the_selected_torrents() {
             paused: true,
             info_hashes: vec!["19191f352a43d716d1669ae7c9b82ba336a99e42".to_owned()],
             options: std::collections::HashMap::new(),
+            labels_only: false,
         })
         .await
         .expect("import")
@@ -792,6 +818,7 @@ async fn import_state_adds_only_the_selected_torrents() {
             paused: true,
             info_hashes: vec!["0".repeat(40)],
             options: std::collections::HashMap::new(),
+            labels_only: false,
         })
         .await
         .expect("import missing")

@@ -20,6 +20,7 @@ use ferrent_gui::connection::{self, ListQuery, Page, ServerConfig, ServerStatus}
 use ferrent_gui::i18n;
 use ferrent_gui::icons::{self, glyph};
 use ferrent_gui::import;
+use ferrent_gui::instance;
 use ferrent_gui::settings::{
     self, ConfigField, DigestField, DiskRow, HookEvent, HookField, LabelField, RssField,
     SchedulerLevel, Settings, StorageField, SuccessAction, Tab, WatchField, WebhookField,
@@ -221,6 +222,8 @@ enum Message {
     ToggleSearch,
     TorrentAdded(Result<u64, String>),
     FileDropped(PathBuf),
+    /// Positional arguments another GUI process handed over (it exited).
+    InstancePaths(Vec<PathBuf>),
     OpenServers,
     OpenSettings,
     OpenStorage,
@@ -297,6 +300,8 @@ enum Message {
     ImportClearSelection,
     ImportOffset(usize),
     ImportPreview,
+    /// Create the source's declared labels without adding torrents.
+    ImportLabels,
     ImportPreviewed(Result<ImportPreviewData, String>),
     ImportRun,
     Imported(Result<ferrent_protocol::v1::ImportStateResponse, String>),
@@ -677,6 +682,7 @@ impl App {
             iced::window::resize_events()
                 .map(|(_id, size)| Message::Resized(size.width, size.height)),
         );
+        subscriptions.push(Subscription::run(instance::stream).map(Message::InstancePaths));
         subscriptions.push(iced::event::listen_with(
             |event, _status, _window| match event {
                 iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
@@ -1123,6 +1129,15 @@ impl App {
             Message::ToggleSearch => self.toggle_search(),
             Message::TorrentAdded(result) => self.torrent_added(result),
             Message::FileDropped(path) => self.file_dropped(path),
+            Message::InstancePaths(paths) => {
+                if let Some(path) = paths.into_iter().find(|path| {
+                    path.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
+                }) {
+                    self.prepare_add(path);
+                }
+                iced::window::get_oldest().and_then(iced::window::gain_focus)
+            }
             Message::OpenServers => self.open_servers(),
             Message::OpenSettings => self.open_settings(),
             Message::OpenScheduler => {
@@ -1554,6 +1569,33 @@ impl App {
                             &config_dir,
                             true,
                             &selection,
+                            false,
+                        )
+                        .await
+                    },
+                    Message::Imported,
+                )
+            }
+            Message::ImportLabels => {
+                let Some(client) = self.client.clone() else {
+                    self.import.error = Some(i18n::t("Not connected").to_owned());
+                    return Task::none();
+                };
+                self.import.running = true;
+                self.import.error = None;
+                let source = self.import.source.clone();
+                let state_dir = self.import.state_dir.trim().to_owned();
+                let config_dir = self.import.config_dir.trim().to_owned();
+                Task::perform(
+                    async move {
+                        connection::import_state(
+                            &client,
+                            &source,
+                            &state_dir,
+                            &config_dir,
+                            true,
+                            &[],
+                            true,
                         )
                         .await
                     },
@@ -1564,24 +1606,29 @@ impl App {
                 self.import.running = false;
                 match result {
                     Ok(response) => {
-                        let errors = response
+                        let errors: Vec<String> = response
                             .outcomes
                             .iter()
                             .filter(|outcome| outcome.status == "error")
                             .map(|outcome| format!("{}: {}", outcome.name, outcome.detail))
                             .collect();
+                        let labels_only = response.outcomes.is_empty();
                         self.import.outcome = Some(import::Outcome {
                             added: response.added,
                             skipped: response.skipped,
                             failed: response.failed,
+                            labels_created: response.labels_created,
                             warnings: response.warnings,
                             errors,
                         });
                         self.import.selected.clear();
                         self.import.error = None;
                         // Refresh the preview so the "already present" flags
-                        // match what the daemon now holds.
-                        if let Some(client) = self.client.clone() {
+                        // match what the daemon now holds. A labels-only run
+                        // added no torrent, so there is nothing to refresh.
+                        if let Some(client) = self.client.clone()
+                            && !labels_only
+                        {
                             let source = self.import.source.clone();
                             let state_dir = self.import.state_dir.trim().to_owned();
                             let config_dir = self.import.config_dir.trim().to_owned();
@@ -5423,6 +5470,18 @@ impl App {
         let dim = theme::text_muted();
         let connected = self.client.is_some();
 
+        let labels_line: Element<Message> = if state.entries.is_empty() {
+            text("").size(1).into()
+        } else {
+            text(i18n::t_fmt(
+                "{} labels in the source",
+                &[&state.labels.len().to_string()],
+            ))
+            .size(11)
+            .color(dim)
+            .into()
+        };
+
         let source_card = container(
             column![
                 row![
@@ -5459,6 +5518,7 @@ impl App {
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center),
+                labels_line,
             ]
             .spacing(6),
         )
@@ -5677,18 +5737,42 @@ impl App {
 
         let mut notes = column![].spacing(2);
         if let Some(outcome) = &state.outcome {
-            notes = notes.push(
-                text(i18n::t_fmt(
-                    "Added {}, skipped {}, failed {}.",
-                    &[
-                        &outcome.added.to_string(),
-                        &outcome.skipped.to_string(),
-                        &outcome.failed.to_string(),
-                    ],
-                ))
-                .size(11)
-                .color(theme::text_secondary()),
-            );
+            let torrents = outcome.added + outcome.skipped + outcome.failed;
+            if torrents == 0 {
+                // A labels-only run: the label count is the whole outcome.
+                notes = notes.push(
+                    text(if outcome.labels_created > 0 {
+                        i18n::t_fmt("{} labels created.", &[&outcome.labels_created.to_string()])
+                    } else {
+                        i18n::t("No new labels.").to_owned()
+                    })
+                    .size(11)
+                    .color(theme::text_secondary()),
+                );
+            } else {
+                if outcome.labels_created > 0 {
+                    notes = notes.push(
+                        text(i18n::t_fmt(
+                            "{} labels created.",
+                            &[&outcome.labels_created.to_string()],
+                        ))
+                        .size(11)
+                        .color(theme::text_secondary()),
+                    );
+                }
+                notes = notes.push(
+                    text(i18n::t_fmt(
+                        "Added {}, skipped {}, failed {}.",
+                        &[
+                            &outcome.added.to_string(),
+                            &outcome.skipped.to_string(),
+                            &outcome.failed.to_string(),
+                        ],
+                    ))
+                    .size(11)
+                    .color(theme::text_secondary()),
+                );
+            }
             for error in &outcome.errors {
                 notes = notes.push(text(error).size(10).color(theme::error()));
             }
@@ -5724,6 +5808,11 @@ impl App {
                     i18n::t("Clear selection"),
                     Message::ImportClearSelection,
                     selected > 0,
+                ),
+                action_button(
+                    i18n::t("Import labels"),
+                    Message::ImportLabels,
+                    connected && !state.running,
                 ),
                 action_button(
                     i18n::t("Import paused"),
@@ -8745,6 +8834,11 @@ fn window_platform_specific() -> iced::window::settings::PlatformSpecific {
 }
 
 fn main() -> iced::Result {
+    // A `.torrent` opened from the desktop starts this binary again; hand the
+    // argument to the running window instead of opening a second one.
+    if !instance::forward_or_listen() {
+        return Ok(());
+    }
     let _telemetry = ferrent_telemetry::init("ferrent-gui");
     let app = iced::application("Ferrent", App::update, App::view)
         .theme(|_state| theme::iced_theme())

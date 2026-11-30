@@ -416,9 +416,20 @@ Deluge `state/` könyvtár importja a daemon `ImportState` RPC-jén (ugyanaz a
 scan, mint a GUI Import oldalán): a hiányzó címkéket létrehozza, a
 torrenteket **paused** adja hozzá, info-hash szerint dedupál, és torrentenként
 adja vissza az eredményt. `--dry-run` a daemon nélkül is működik, és
-kilistázza a plugin-configokat is. **Éles próbánál csak publikus trackeres
-torrentekkel futtasd**: a resume után az add announce-ol, és a privát tracker
-kitilthat.
+kilistázza a plugin-configokat is. `--labels-only` csak a `label.conf`-ban
+deklarált címkéket hozza létre (színnel együtt), torrentet nem ad hozzá.
+**Éles próbánál csak publikus trackeres torrentekkel futtasd**: a resume után
+az add announce-ol, és a privát tracker kitilthat.
+
+A daemon a `debian-deluged` tulajdonában lévő `/var/lib/deluged/config` alól
+olvas, ahol a `label.conf` és a `state/` tipikusan `600`/`640`, ezért a
+`ferrent` usernek olvasási jog kell. A `deluged` a fájlokat cserével írja,
+ezért a **default ACL** a tartós megoldás (az új fájlok is öröklik):
+
+```bash
+sudo setfacl -R    -m u:ferrent:rX /var/lib/deluged/config
+sudo setfacl -R -d -m u:ferrent:rX /var/lib/deluged/config
+```
 
 ### `ferrent-cli import-utorrent --app-dir <dir>`
 

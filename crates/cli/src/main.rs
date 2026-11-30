@@ -118,6 +118,9 @@ enum Command {
         /// Only list what was found; do not add anything to the daemon.
         #[arg(long)]
         dry_run: bool,
+        /// Only create the declared labels; no torrent is added.
+        #[arg(long)]
+        labels_only: bool,
     },
     /// Import a uTorrent app-data directory (resume.dat and its .torrent files).
     ImportUtorrent {
@@ -133,6 +136,9 @@ enum Command {
         /// Only list what was found; do not add anything to the daemon.
         #[arg(long)]
         dry_run: bool,
+        /// Only create the labels found in resume.dat; no torrent is added.
+        #[arg(long)]
+        labels_only: bool,
     },
     /// Show one torrent.
     Show {
@@ -661,6 +667,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         state_dir,
         config_dir,
         dry_run: true,
+        ..
     } = &command
     {
         return import_deluge_report(state_dir, config_dir.as_deref(), json);
@@ -670,6 +677,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         save_root,
         path_map,
         dry_run: true,
+        ..
     } = &command
     {
         return import_utorrent_report(app_dir, save_root.as_deref(), path_map, json);
@@ -743,6 +751,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             state_dir,
             config_dir,
             dry_run: true,
+            labels_only: _,
         } => {
             import_deluge_report(&state_dir, config_dir.as_deref(), json)?;
         }
@@ -750,6 +759,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             state_dir,
             config_dir,
             dry_run: false,
+            labels_only,
         } => {
             let response = client
                 .import_state(ImportStateRequest {
@@ -762,6 +772,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     // The CLI imports everything; the GUI sends a selection.
                     info_hashes: Vec::new(),
                     options: std::collections::HashMap::new(),
+                    labels_only,
                 })
                 .await?
                 .into_inner();
@@ -772,6 +783,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             save_root,
             path_map,
             dry_run: true,
+            labels_only: _,
         } => {
             import_utorrent_report(&app_dir, save_root.as_deref(), &path_map, json)?;
         }
@@ -780,6 +792,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             save_root,
             path_map,
             dry_run: false,
+            labels_only,
         } => {
             let mut options = std::collections::HashMap::new();
             if let Some(root) = save_root {
@@ -796,6 +809,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     paused: true,
                     info_hashes: Vec::new(),
                     options,
+                    labels_only,
                 })
                 .await?
                 .into_inner();
@@ -2022,6 +2036,7 @@ fn report_import_state(response: &ImportStateResponse, json: bool) {
             "added": response.added,
             "already_present": response.skipped,
             "failed": response.failed,
+            "labels_created": response.labels_created,
             "warnings": response.warnings,
             "outcomes": outcomes,
         }));
@@ -2029,11 +2044,12 @@ fn report_import_state(response: &ImportStateResponse, json: bool) {
     }
 
     println!(
-        "imported {}, already present {}, failed {} of {} torrents",
+        "imported {}, already present {}, failed {} of {} torrents, {} labels created",
         response.added,
         response.skipped,
         response.failed,
-        response.outcomes.len()
+        response.outcomes.len(),
+        response.labels_created
     );
     for outcome in &response.outcomes {
         if outcome.status == "error" {

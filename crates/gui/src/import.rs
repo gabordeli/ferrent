@@ -99,6 +99,8 @@ pub struct Outcome {
     pub added: u32,
     pub skipped: u32,
     pub failed: u32,
+    /// Labels the source declared and the daemon did not have yet.
+    pub labels_created: u32,
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
 }

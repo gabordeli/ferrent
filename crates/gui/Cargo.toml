@@ -25,7 +25,7 @@ iced = { version = "0.13", features = ["canvas", "image", "tokio"] }
 rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
 toml = "0.8"
 toml_edit = "0.22"
 

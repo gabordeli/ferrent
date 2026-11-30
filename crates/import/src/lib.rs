@@ -267,12 +267,14 @@ fn read_plugins(config_dir: &Path, warnings: &mut Vec<String>) -> Plugins {
     let mut plugins = Plugins::default();
     if let Some(root) = read_json(&config_dir.join("label.conf"), warnings) {
         if let Some(labels) = root.get("labels").and_then(Json::as_object) {
-            for label in labels.values() {
+            for (key, label) in labels {
+                // Deluge keys the labels by name and keeps only the settings
+                // in the value; a `name` field is the older shape.
                 let name = label
                     .get("name")
                     .and_then(Json::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(key);
                 if name.is_empty() {
                     continue;
                 }
@@ -282,7 +284,7 @@ fn read_plugins(config_dir: &Path, warnings: &mut Vec<String>) -> Plugins {
                         .and_then(Json::as_str)
                         .unwrap_or("#2f81f7")
                         .to_owned(),
-                    name,
+                    name: name.to_owned(),
                 });
             }
         }
@@ -347,15 +349,32 @@ fn read_plugins(config_dir: &Path, warnings: &mut Vec<String>) -> Plugins {
     plugins
 }
 
+/// Reads a Deluge plugin config.
+///
+/// Deluge writes these as *two* concatenated JSON documents: a
+/// `{"file": 1, "format": 1}` header and the payload, so a plain
+/// `from_str` stops at the trailing data and sees nothing. Every top-level
+/// object in the file is merged, which also accepts the older single
+/// document form (and the fixtures).
 fn read_json(path: &Path, warnings: &mut Vec<String>) -> Option<Json> {
     let text = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(&text) {
-        Ok(value) => Some(value),
-        Err(error) => {
-            warnings.push(format!("{}: {error}", path.display()));
-            None
+    let mut merged = serde_json::Map::new();
+    let mut stream = serde_json::Deserializer::from_str(&text).into_iter::<Json>();
+    let mut read_anything = false;
+    for value in stream.by_ref() {
+        match value {
+            Ok(Json::Object(entries)) => {
+                read_anything = true;
+                merged.extend(entries);
+            }
+            Ok(_) => read_anything = true,
+            Err(error) => {
+                warnings.push(format!("{}: {error}", path.display()));
+                break;
+            }
         }
     }
+    read_anything.then_some(Json::Object(merged))
 }
 
 #[cfg(test)]
@@ -386,6 +405,11 @@ mod tests {
             .map(|label| label.name.as_str())
             .collect();
         assert_eq!(names, ["movies", "music"]);
+        assert_eq!(
+            report.plugins.labels[0].color, "#2f81f7",
+            "Deluge stores the settings only, so the color falls back to the default"
+        );
+        assert_eq!(report.plugins.labels[1].color, "#21c55d");
         assert_eq!(report.plugins.watch_dirs.len(), 1);
         assert_eq!(
             report.plugins.watch_dirs[0].label.as_deref(),
@@ -446,6 +470,44 @@ mod tests {
             "an orphaned resume entry is reported: {:?}",
             report.warnings
         );
+    }
+
+    #[test]
+    fn a_deluge_conf_with_the_header_is_merged() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "ferrent-import-conf-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        // What Deluge actually writes: the header, then the payload.
+        std::fs::write(
+            dir.join("label.conf"),
+            r##"{
+    "file": 1,
+    "format": 1
+}{
+    "labels": {
+        "movies": {
+            "name": "movies",
+            "color": "#112233"
+        }
+    },
+    "torrent_labels": {}
+}"##,
+        )
+        .expect("write label.conf");
+
+        let mut warnings = Vec::new();
+        let plugins = read_plugins(&dir, &mut warnings);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(plugins.labels.len(), 1);
+        assert_eq!(plugins.labels[0].name, "movies");
+        assert_eq!(plugins.labels[0].color, "#112233");
     }
 
     #[test]

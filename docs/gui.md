@@ -34,6 +34,14 @@ save path adható meg. A GUI a fájl nyers bájtjait küldi (`AddTorrent.metainf
 így távoli daemonnal is működik. Egy `.torrent` fájl az ablakra húzva is
 hozzáadható; a save path ilyenkor a mező aktuális értéke.
 
+A fájlkezelőből (dupla kattintás, „Megnyitás ezzel”) indított
+`ferrent-gui %F` **nem nyit második ablakot**: a futó példány egy per-user
+Unix socketen (`$XDG_RUNTIME_DIR/ferrent-gui.sock`) át megkapja az útvonalat,
+előhozza a saját ablakát, és az Add modal előtöltve jelenik meg. A
+másodikként indult folyamat az átadás után kilép. A `--measure` mérés saját
+példányt indít. Ha a socket nem hozható létre, a GUI ugyanúgy elindul, csak
+a single-instance viselkedés marad el.
+
 ## Műveletek
 
 - Pause, Resume és Remove: a kijelölt sorokra azonnal, optimista módon
@@ -65,6 +73,15 @@ kerülnek be, a felület és az RPC változatlan marad.
    a hiányzó címkéket létrehozza, a torrenteket **paused** állapotban tartja;
    a meglévőket kihagyja. Az eredmény torrentenként: hozzáadva / kihagyva /
    hiba, a forrás figyelmeztetései alatta.
+5. **Címkék importálása** — a forrás `label.conf`-jában deklarált **összes**
+   címkét létrehozza a színével együtt, torrent hozzáadása nélkül (az import
+   előtt is futtatható). Az előnézet után a forráskártya azt is kiírja,
+   hány címke van a forrásban.
+
+A daemon a `debian-deluged` tulajdonú `/var/lib/deluged/config` alól olvas;
+`600`-as `label.conf` esetén a `ferrent` usernek ACL kell
+(`setfacl -R -m u:ferrent:rX`, illetve `-d` a default ACL-hez, mert a
+`deluged` cserével írja a fájlokat). A részletek: `docs/cli.md`.
 
 A művelet ismételhető (idempotens), és ugyanazt a kódot használja, mint a
 `ferrent-cli import-deluge`; a részletek: `docs/deluge-migration.md`.

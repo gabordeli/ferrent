@@ -714,7 +714,13 @@ impl Ferrent for FerrentService {
         let mut matched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
         // A torrent can only be added under an existing label, so the
-        // declared ones are created first (AlreadyExists is fine).
+        // declared ones are created first. `create_label` upserts, so the
+        // "created" count comes from what was there before the loop.
+        let existing: std::collections::BTreeSet<String> = {
+            let state = self.state.labels.lock().expect("label state poisoned");
+            state.list().into_iter().map(|label| label.name).collect()
+        };
+        let mut labels_created = 0u32;
         for label in &report.plugins.labels {
             let mut create = Request::new(CreateLabelRequest {
                 label: Some(ProtoLabel {
@@ -725,10 +731,21 @@ impl Ferrent for FerrentService {
             });
             *create.metadata_mut() = metadata.clone();
             match self.create_label(create).await {
+                Ok(_) if !existing.contains(&label.name) => labels_created += 1,
                 Ok(_) => {}
                 Err(error) if error.code() == tonic::Code::AlreadyExists => {}
                 Err(error) => warnings.push(format!("label {}: {error}", label.name)),
             }
+        }
+        if request.labels_only {
+            return Ok(Response::new(ImportStateResponse {
+                outcomes: Vec::new(),
+                added: 0,
+                skipped: 0,
+                failed: 0,
+                warnings,
+                labels_created,
+            }));
         }
 
         let mut paused_ids: Vec<TorrentId> = Vec::new();
@@ -812,6 +829,7 @@ impl Ferrent for FerrentService {
             skipped,
             failed,
             warnings,
+            labels_created,
         }))
     }
 

@@ -452,7 +452,8 @@ pub async fn import_preview(
 }
 
 /// Adds the selected torrents from a client, paused. An empty selection
-/// means every candidate.
+/// means every candidate; `labels_only` creates the declared labels and adds
+/// no torrent.
 pub async fn import_state(
     client: &AuthClient,
     source: &str,
@@ -460,6 +461,7 @@ pub async fn import_state(
     config_dir: &str,
     paused: bool,
     info_hashes: &[String],
+    labels_only: bool,
 ) -> Result<ImportStateResponse, String> {
     let mut client = client.clone();
     let response = client
@@ -470,6 +472,7 @@ pub async fn import_state(
             paused,
             info_hashes: info_hashes.to_vec(),
             options: std::collections::HashMap::new(),
+            labels_only,
         })
         .await
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?

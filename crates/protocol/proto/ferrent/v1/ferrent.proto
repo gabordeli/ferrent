@@ -965,6 +965,8 @@ message ImportStateRequest {
   repeated string info_hashes = 5;
   // See ImportPreviewRequest.options.
   map<string, string> options = 6;
+  // Only create the declared labels; no torrent is added.
+  bool labels_only = 7;
 }
 
 message ImportOutcome {
@@ -982,4 +984,6 @@ message ImportStateResponse {
   uint32 skipped = 3;
   uint32 failed = 4;
   repeated string warnings = 5;
+  // Labels that did not exist before this run.
+  uint32 labels_created = 6;
 }
