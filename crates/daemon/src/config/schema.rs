@@ -72,6 +72,12 @@ pub struct NetworkConfig {
     /// The router forward has to match this port. It is ignored when
     /// `listen_interfaces` is set, which stays the advanced override.
     pub listen_port: u16,
+    /// Let the OS pick the incoming port on every start (libtorrent port `0`).
+    ///
+    /// Useful against port-based throttling; the router forward has to follow
+    /// the port the session actually bound (shown in the status bar and by
+    /// `ferrent-cli net`). Mutually exclusive with `listen_port`.
+    pub random_port: bool,
     /// libtorrent `outgoing_interfaces`, e.g. `wg0` or `wg0/10.8.0.2`.
     pub outgoing_interfaces: String,
     /// Interface whose loss pauses every torrent, e.g. `wg0`.
@@ -106,6 +112,7 @@ impl Default for NetworkConfig {
         Self {
             listen_interfaces: String::new(),
             listen_port: 0,
+            random_port: false,
             outgoing_interfaces: String::new(),
             watch_interface: String::new(),
             grace_secs: 60,
@@ -136,6 +143,11 @@ impl NetworkConfig {
         }
         if !self.watch_interface.is_empty() && self.watch_interface.contains(['/', ':', ' ']) {
             return Err("network.watch_interface must be a plain interface name".to_owned());
+        }
+        if self.random_port && self.listen_port > 0 {
+            return Err(
+                "network.random_port and network.listen_port cannot both be set".to_owned(),
+            );
         }
         let proxy = self.proxy_type.trim();
         if !proxy.is_empty() && !PROXY_TYPES.contains(&proxy) {
@@ -174,6 +186,10 @@ impl NetworkConfig {
     /// option for pinning a single interface.
     #[must_use]
     pub fn effective_listen_interfaces(&self) -> String {
+        if self.random_port {
+            // Port 0 lets the OS pick; the session reports the real one.
+            return "0.0.0.0:0,[::]:0".to_owned();
+        }
         if self.listen_port > 0 {
             return format!("0.0.0.0:{0},[::]:{0}", self.listen_port);
         }
@@ -864,6 +880,22 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_random_port_asks_the_os_for_one() {
+        let mut network = NetworkConfig {
+            random_port: true,
+            ..NetworkConfig::default()
+        };
+        assert_eq!(network.effective_listen_interfaces(), "0.0.0.0:0,[::]:0");
+        assert!(network.validate().is_ok());
+
+        network.listen_port = 51_000;
+        assert!(
+            network.validate().is_err(),
+            "a random port and a fixed one are exclusive"
+        );
     }
 
     #[test]

@@ -181,6 +181,7 @@ pub struct ConfigForm {
     pub proxy_peer_connections: bool,
     pub upnp: bool,
     pub natpmp: bool,
+    pub random_port: bool,
 }
 
 /// Boolean network switches rendered as checkboxes.
@@ -189,6 +190,7 @@ pub enum NetworkFlag {
     ProxyPeerConnections,
     Upnp,
     Natpmp,
+    RandomPort,
 }
 
 impl NetworkFlag {
@@ -198,6 +200,7 @@ impl NetworkFlag {
             Self::ProxyPeerConnections => crate::i18n::t("Proxy peer connections"),
             Self::Upnp => crate::i18n::t("UPnP port mapping"),
             Self::Natpmp => crate::i18n::t("NAT-PMP port mapping"),
+            Self::RandomPort => crate::i18n::t("Random incoming port on each start"),
         }
     }
 }
@@ -226,6 +229,7 @@ impl Default for ConfigForm {
             proxy_peer_connections: false,
             upnp: true,
             natpmp: true,
+            random_port: false,
         }
     }
 }
@@ -288,6 +292,7 @@ impl ConfigForm {
             proxy_peer_connections: flag("network", "proxy_peer_connections", false),
             upnp: flag("network", "upnp", true),
             natpmp: flag("network", "natpmp", true),
+            random_port: flag("network", "random_port", false),
         })
     }
 
@@ -343,6 +348,7 @@ impl ConfigForm {
             NetworkFlag::ProxyPeerConnections => self.proxy_peer_connections,
             NetworkFlag::Upnp => self.upnp,
             NetworkFlag::Natpmp => self.natpmp,
+            NetworkFlag::RandomPort => self.random_port,
         }
     }
 
@@ -352,6 +358,7 @@ impl ConfigForm {
             NetworkFlag::ProxyPeerConnections => self.proxy_peer_connections = value,
             NetworkFlag::Upnp => self.upnp = value,
             NetworkFlag::Natpmp => self.natpmp = value,
+            NetworkFlag::RandomPort => self.random_port = value,
         }
     }
 
@@ -381,6 +388,9 @@ impl ConfigForm {
         let listen_port = parse_number(&self.listen_port, "Incoming port", u64::from(u16::MAX))?;
         if listen_port != 0 && listen_port < 1024 {
             return Err("Incoming port must be 0 (default) or at least 1024".to_owned());
+        }
+        if self.random_port && listen_port != 0 {
+            return Err("A random port needs the incoming port field to be 0".to_owned());
         }
         for (name, text) in [
             ("Active downloads", &self.active_downloads),
@@ -481,6 +491,7 @@ impl ConfigForm {
         );
         set_bool(&mut doc, "network", "upnp", self.upnp);
         set_bool(&mut doc, "network", "natpmp", self.natpmp);
+        set_bool(&mut doc, "network", "random_port", self.random_port);
 
         Ok(doc.to_string())
     }

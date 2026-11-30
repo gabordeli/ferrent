@@ -274,6 +274,8 @@
 "Encryption (enabled/forced/disabled)" = "Titkosítás (enabled/forced/disabled)"
 "Proxy peer connections" = "Peer kapcsolatok proxyzása"
 "UPnP port mapping" = "UPnP portnyitás"
+"Random incoming port on each start" = "Véletlen bejövő port minden indításkor"
+"A random port needs the incoming port field to be 0" = "Véletlen porthoz a bejövő port mezőnek 0-nak kell lennie"
 "NAT-PMP port mapping" = "NAT-PMP portnyitás"
 "Watch path" = "Figyelt útvonal"
 "Move to" = "Mozgatás ide"

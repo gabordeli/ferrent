@@ -1266,6 +1266,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                         "0 (engine default)".to_owned()
                     }
                 );
+                if status.random_port {
+                    println!("{:<12}yes (the OS picks it on each start)", "random:");
+                }
                 println!(
                     "{:<12}{}",
                     "listening:",

@@ -103,7 +103,8 @@ a viselkedési korlátok a [limitations.md](limitations.md)-ben.
   (v1-ben nem cél).
 - **Prevent-suspend** – desktop-only, alacsony prioritás.
 - **Többoldalas kereső** – qBittorrent-szintű kényelem.
-- **In-app auto-update** – APT repó és NSIS telepítő van, önfrissítés nincs.
+- **In-app auto-update** – APT repó és NSIS telepítő van, önfrissítés
+  (telepítés) nincs; a GUI csak jelez, ha új verzió van.
 
 **Kliens-rés:**
 

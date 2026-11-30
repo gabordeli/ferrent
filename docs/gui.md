@@ -73,6 +73,14 @@ kerülnek be, a felület és az RPC változatlan marad.
    a hiányzó címkéket létrehozza, a torrenteket **paused** állapotban tartja;
    a meglévőket kihagyja. Az eredmény torrentenként: hozzáadva / kihagyva /
    hiba, a forrás figyelmeztetései alatta.
+A bejövő port mező alatt **„Véletlen bejövő port minden indításkor"**
+jelölő is van: ilyenkor a port mező 0, a daemon induláskor kér egy szabad
+portot az OS-től (libtorrent `:0`), és a státuszsáv a **tényleges** portot
+mutatja. A router forwardot ilyenkor minden indítás után a látható portra
+kell állítani — a `ferrent-cli net` `random:` sora és a status badge segít.
+A jelölő és a fix port kölcsönösen kizárja egymást (a GUI és a daemon is
+ellenőrzi).
+
 A **Beállítások → Kapcsolat** fül a bejövő port alatt a **port mapping**
 sorát is mutatja: `UPnP/NAT-PMP` megnyitotta-e a portot (és melyik külső
 porton), a legutóbbi mapping-hiba szövegét, vagy hogy a router még nem

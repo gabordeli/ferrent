@@ -243,6 +243,8 @@ message GetStatusResponse {
   string portmap_error = 27;
   // Whether the config asked for UPnP/NAT-PMP mapping at all.
   bool portmap_enabled = 28;
+  // The config asks the OS for a fresh incoming port on every start.
+  bool random_port = 29;
 }
 
 // Request for the connection self-test.

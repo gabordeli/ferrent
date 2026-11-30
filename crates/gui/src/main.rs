@@ -4018,6 +4018,15 @@ impl App {
             field(ConfigField::DownloadDir),
             field(ConfigField::Bind),
             field(ConfigField::ListenPort),
+            checkbox(
+                settings::NetworkFlag::RandomPort.label(),
+                form.network_flag(settings::NetworkFlag::RandomPort),
+            )
+            .on_toggle(|value| {
+                Message::SettingsNetworkFlag(settings::NetworkFlag::RandomPort, value)
+            })
+            .size(12)
+            .text_size(12),
             row![
                 action_button(
                     i18n::t("Test port"),

@@ -34,6 +34,10 @@ token_file = "/etc/ferrent/token"
 # proxy_password = ""
 # proxy_peer_connections = true
 # Peer encryption: enabled | forced | disabled
+# Ask the OS for a fresh incoming port on every start instead of a fixed one;
+# the router forward then has to follow the bound port (status bar, `net`).
+# random_port = false
+
 # encryption = "enabled"
 # upnp = true
 # natpmp = true

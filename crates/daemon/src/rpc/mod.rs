@@ -1786,6 +1786,11 @@ impl Ferrent for FerrentService {
                 .config
                 .resolved()
                 .is_ok_and(|config| config.network.upnp || config.network.natpmp),
+            random_port: self
+                .state
+                .config
+                .resolved()
+                .is_ok_and(|config| config.network.random_port),
         }))
     }
 
