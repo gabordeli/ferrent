@@ -8,15 +8,15 @@ use ferrent_protocol::tls::fingerprint_from_pem;
 use ferrent_protocol::v1::{
     AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest, DeleteLabelRequest,
     ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest,
-    GetHookStatusRequest, GetNotificationStatusRequest, GetRssStatusRequest, GetStatsRequest,
-    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest,
-    GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, ImportStateResponse,
-    ImportTorrentEntry, Label, LabelEntry, ListLabelsRequest, ListTorrentsRequest,
-    PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest, RemoveTrackerRequest,
-    RenameTorrentFileRequest, RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest,
-    SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
-    SetTorrentLabelRequest, SetWebSeedsRequest, SortField, TestListenPortRequest, Torrent,
-    TorrentFile, TorrentPeer, TorrentTracker, UpdateLabelRequest,
+    GetHookStatusRequest, GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest,
+    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
+    GetTorrentTrackersRequest, GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest,
+    ImportStateResponse, ImportTorrentEntry, Label, LabelEntry, ListLabelsRequest,
+    ListTorrentsRequest, PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest,
+    RemoveTrackerRequest, RenameTorrentFileRequest, RssPreviewItem, ScanAutoAddRequest,
+    SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetWebSeedsRequest, SortField,
+    TestListenPortRequest, Torrent, TorrentFile, TorrentPeer, TorrentTracker, UpdateLabelRequest,
 };
 
 use crate::config::ServerProfile;
@@ -791,4 +791,123 @@ pub async fn send_test_notification(client: &AuthClient) -> Result<u32, String> 
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
         .into_inner();
     Ok(response.queued)
+}
+
+/// The piece grid the details panel draws.
+pub const PIECE_GRID_COLUMNS: u32 = 100;
+pub const PIECE_GRID_ROWS: u32 = 24;
+
+/// A piece map, aggregated to a fixed grid on arrival.
+///
+/// A million-piece torrent would be a million rectangle checks in every
+/// frame; one pass at load time turns it into 2400 cells, so the canvas
+/// costs the same for 10 pieces and for 10 million.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pieces {
+    pub num_pieces: u32,
+    pub piece_size: u32,
+    /// Pieces on disk.
+    pub have: u32,
+    /// Row-major `PIECE_GRID_COLUMNS × PIECE_GRID_ROWS`, each cell 0..=4
+    /// (quarters of the range present).
+    pub grid: Vec<u8>,
+}
+
+impl Pieces {
+    #[must_use]
+    pub fn from_parts(num_pieces: u32, piece_size: u32, bits: &[u8]) -> Self {
+        let cells = PIECE_GRID_COLUMNS * PIECE_GRID_ROWS;
+        let per_cell = num_pieces.div_ceil(cells).max(1);
+        let mut grid = vec![0u8; cells as usize];
+        for cell in 0..cells {
+            let start = cell * per_cell;
+            if start >= num_pieces {
+                break;
+            }
+            let end = (start + per_cell).min(num_pieces);
+            let present = (start..end).filter(|piece| piece_bit(bits, *piece)).count() as u32;
+            grid[cell as usize] = (present * 4 / (end - start).max(1)) as u8;
+        }
+        Self {
+            num_pieces,
+            piece_size,
+            have: pieces_have(bits, num_pieces),
+            grid,
+        }
+    }
+
+    /// How many cells hold anything at all, for the "still empty" hint.
+    #[must_use]
+    pub fn filled_cells(&self) -> usize {
+        self.grid.iter().filter(|cell| **cell > 0).count()
+    }
+}
+
+fn piece_bit(bits: &[u8], piece: u32) -> bool {
+    bits.get((piece / 8) as usize)
+        .is_some_and(|byte| byte & (1u8 << (piece % 8)) != 0)
+}
+
+fn pieces_have(bits: &[u8], num_pieces: u32) -> u32 {
+    let full = (num_pieces / 8) as usize;
+    let mut have: u32 = bits.iter().take(full).map(|byte| byte.count_ones()).sum();
+    let rest = num_pieces % 8;
+    if rest > 0
+        && let Some(byte) = bits.get(full)
+    {
+        have += (byte & ((1u8 << rest) - 1)).count_ones();
+    }
+    have
+}
+
+/// Fetches the piece map of one torrent.
+pub async fn piece_map(client: &AuthClient, id: u64) -> Result<Pieces, String> {
+    let mut client = client.clone();
+    let response = client
+        .get_piece_map(GetPieceMapRequest { id })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(Pieces::from_parts(
+        response.num_pieces,
+        response.piece_size,
+        &response.bits,
+    ))
+}
+
+#[cfg(test)]
+mod piece_grid_tests {
+    use super::*;
+
+    #[test]
+    fn the_grid_aggregates_the_piece_bits() {
+        // 10 pieces, 0..=4 present: half the torrent.
+        let mut bits = vec![0u8; 2];
+        bits[0] = 0b0001_1111;
+        let pieces = Pieces::from_parts(10, 16 * 1024, &bits);
+        assert_eq!(pieces.num_pieces, 10);
+        assert_eq!(pieces.have, 5);
+        // 2400 cells for 10 pieces: one piece per cell, the first five full.
+        assert_eq!(pieces.grid[..5], [4, 4, 4, 4, 4]);
+        assert_eq!(pieces.grid[5], 0, "the sixth piece is missing");
+        assert_eq!(pieces.filled_cells(), 5);
+    }
+
+    #[test]
+    fn padding_bits_do_not_count_as_pieces() {
+        // 3 pieces, all present; the rest of the byte is padding.
+        let pieces = Pieces::from_parts(3, 1024, &[0xff]);
+        assert_eq!(pieces.have, 3, "only the declared pieces count");
+    }
+
+    #[test]
+    fn an_empty_map_is_all_zero() {
+        let pieces = Pieces::from_parts(4096, 256 * 1024, &vec![0u8; 512]);
+        assert_eq!(pieces.have, 0);
+        assert_eq!(pieces.filled_cells(), 0);
+        assert_eq!(
+            pieces.grid.len(),
+            (PIECE_GRID_COLUMNS * PIECE_GRID_ROWS) as usize
+        );
+    }
 }

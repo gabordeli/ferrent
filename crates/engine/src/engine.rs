@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tokio::sync::broadcast;
 
 use crate::{
-    AddTorrent, EngineError, EngineEvent, EngineSettings, NetworkStatus, QueueDirection,
+    AddTorrent, EngineError, EngineEvent, EngineSettings, NetworkStatus, PieceMap, QueueDirection,
     TorrentFileInfo, TorrentId, TorrentLimits, TorrentPeerInfo, TorrentStatus, TorrentTrackerInfo,
 };
 
@@ -83,6 +83,12 @@ pub trait TorrentEngine: Send + 'static {
     fn files(&mut self, id: TorrentId) -> Result<Vec<TorrentFileInfo>, EngineError> {
         let _ = id;
         Ok(Vec::new())
+    }
+
+    /// Which pieces are on disk; `None` when the engine has no such torrent.
+    fn piece_map(&mut self, id: TorrentId) -> Result<Option<PieceMap>, EngineError> {
+        let _ = id;
+        Ok(None)
     }
 
     /// Replaces the per-file priorities (0 skip, 1 low, 4 normal, 7 high).

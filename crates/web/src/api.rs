@@ -15,11 +15,12 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use ferrent_protocol::client::AuthClient;
 use ferrent_protocol::v1::{
     AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, DeleteLabelRequest, GetConfigRequest,
-    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentRequest,
-    GetTorrentTrackersRequest, GetWebSeedsRequest, Label, ListLabelsRequest, ListTorrentsRequest,
-    PauseTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
-    ResumeTorrentRequest, SetConfigRequest, SetSequentialRequest, SetSuperSeedingRequest,
-    SetTorrentLabelRequest, SetWebSeedsRequest, SortField, Torrent, TorrentState,
+    GetPieceMapRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
+    GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, Label, ListLabelsRequest,
+    ListTorrentsRequest, PauseTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, ResumeTorrentRequest, SetConfigRequest, SetSequentialRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetWebSeedsRequest, SortField, Torrent,
+    TorrentState,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -260,6 +261,59 @@ pub async fn files(
         })
         .collect();
     Ok(Json(json!({ "files": files })).into_response())
+}
+
+/// The piece grid the web UI draws.
+pub const PIECE_GRID_COLUMNS: u32 = 100;
+pub const PIECE_GRID_ROWS: u32 = 24;
+
+/// `GET /api/torrents/{id}/pieces`
+///
+/// Aggregated on the server to a fixed grid: a million-piece torrent would
+/// otherwise be a million cells in the browser.
+pub async fn pieces(
+    State(state): State<Arc<AppState>>,
+    _session: Session,
+    Path(id): Path<u64>,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state)?;
+    let map = client
+        .get_piece_map(GetPieceMapRequest { id })
+        .await
+        .map_err(grpc)?
+        .into_inner();
+    let (have, grid) = piece_grid(&map.bits, map.num_pieces);
+    Ok(Json(json!({
+        "num_pieces": map.num_pieces,
+        "piece_size": map.piece_size,
+        "have": have,
+        "columns": PIECE_GRID_COLUMNS,
+        "rows": PIECE_GRID_ROWS,
+        "grid": grid,
+    }))
+    .into_response())
+}
+
+/// Pieces on disk and the 0..=4 coverage of each grid cell.
+fn piece_grid(bits: &[u8], num_pieces: u32) -> (u32, Vec<u8>) {
+    let bit = |piece: u32| {
+        bits.get((piece / 8) as usize)
+            .is_some_and(|byte| byte & (1u8 << (piece % 8)) != 0)
+    };
+    let have = (0..num_pieces).filter(|piece| bit(*piece)).count() as u32;
+    let cells = PIECE_GRID_COLUMNS * PIECE_GRID_ROWS;
+    let per_cell = num_pieces.div_ceil(cells).max(1);
+    let mut grid = vec![0u8; cells as usize];
+    for cell in 0..cells {
+        let start = cell * per_cell;
+        if start >= num_pieces {
+            break;
+        }
+        let end = (start + per_cell).min(num_pieces);
+        let present = (start..end).filter(|piece| bit(*piece)).count() as u32;
+        grid[cell as usize] = (present * 4 / (end - start).max(1)) as u8;
+    }
+    (have, grid)
 }
 
 /// Body of an add.
@@ -901,5 +955,27 @@ mod tests {
         assert!(state_filter("nope").is_err());
         assert_eq!(sort_field("queue").expect("sort"), SortField::Queue as i32);
         assert!(sort_field("bogus").is_err());
+    }
+}
+
+#[cfg(test)]
+mod piece_grid_tests {
+    use super::piece_grid;
+
+    #[test]
+    fn the_grid_covers_the_pieces_exactly_once() {
+        // 4 pieces, 2 present: the cells are 1 piece each at this size.
+        let (have, grid) = piece_grid(&[0b0000_0011], 2);
+        assert_eq!(have, 2);
+        assert_eq!(grid[0], 4);
+        assert_eq!(grid[1], 4);
+        assert_eq!(grid[2], 0);
+    }
+
+    #[test]
+    fn padding_bits_are_not_counted() {
+        let (have, grid) = piece_grid(&[0xff], 3);
+        assert_eq!(have, 3);
+        assert_eq!(grid[..3], [4, 4, 4]);
     }
 }

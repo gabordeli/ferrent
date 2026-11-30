@@ -294,6 +294,36 @@ pub struct NetworkStatus {
     pub portmap_error: String,
 }
 
+/// Which pieces of a torrent are on disk.
+///
+/// One bit per piece, LSB first in each byte (the bridge packs it this way),
+/// so a 1 M-piece torrent costs 128 KB on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PieceMap {
+    pub num_pieces: u32,
+    /// Bytes per piece; `0` while the metadata is not available.
+    pub piece_size: u32,
+    pub bits: Vec<u8>,
+}
+
+impl PieceMap {
+    #[must_use]
+    pub fn has(&self, piece: u32) -> bool {
+        let byte = (piece / 8) as usize;
+        self.bits
+            .get(byte)
+            .is_some_and(|byte| byte & (1u8 << (piece % 8)) != 0)
+    }
+
+    /// The number of pieces on disk, ignoring any padding in the last byte.
+    #[must_use]
+    pub fn have_count(&self) -> u32 {
+        (0..self.num_pieces)
+            .filter(|piece| self.has(*piece))
+            .count() as u32
+    }
+}
+
 /// One tracker announce entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TorrentTrackerInfo {
@@ -309,4 +339,25 @@ pub struct TorrentTrackerInfo {
     pub next_announce: u32,
     /// Consecutive failed announce attempts.
     pub fails: u32,
+}
+
+#[cfg(test)]
+mod piece_map_tests {
+    use super::PieceMap;
+
+    #[test]
+    fn the_piece_bits_are_lsb_first() {
+        // 10 pieces, 0/1/9 present: byte 0 = 0b0000_0011, byte 1 = 0b0000_0010.
+        let map = PieceMap {
+            num_pieces: 10,
+            piece_size: 16 * 1024,
+            bits: vec![0b0000_0011, 0b0000_0010],
+        };
+        assert!(map.has(0));
+        assert!(map.has(1));
+        assert!(!map.has(2));
+        assert!(map.has(9));
+        assert!(!map.has(10), "past the end is missing, not a panic");
+        assert_eq!(map.have_count(), 3);
+    }
 }

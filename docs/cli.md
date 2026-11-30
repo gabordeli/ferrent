@@ -149,6 +149,26 @@ $ ferrent-cli files 7 --set 0=skip,2=high
 A fájllista és a prioritások; a `--set` `index=level` párokat vár
 (`skip|low|normal|high` vagy `0-7`), a nem említett fájl `normal` marad.
 
+### `ferrent-cli pieces <id> [--json]`
+
+```text
+$ ferrent-cli pieces 7
+pieces:     262144 x 256.0 KiB
+have:        98304 (37.5%)
+  ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  ████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  ████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+  ...
+```
+
+A darabtérkép: a daemon a bejövő adatot **egy bittel darabonként**
+küldi (LSB-first, ~128 KB egymillió darabnál), a CLI ezt egy 64×12-es
+rácsra aggregálja — `█` mind a lemezen, `▓` többnyire, `▒` részben,
+`·` semmi. A `--json` a darabszámokat (`num_pieces`, `piece_size`,
+`have`, `missing`, `percent`) és a nyers bittérképet hexben
+(`bits_hex`) adja, így saját eszközzel is feldolgozható.
+
 ### `ferrent-cli trackers <id> [--add <url>] [--remove <url>] [--announce]`
 
 ```text

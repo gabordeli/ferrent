@@ -11,13 +11,13 @@ use ferrent_protocol::client::AuthClient;
 use ferrent_protocol::v1::{
     AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest,
     DeleteLabelRequest, ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest,
-    GetDisksRequest, GetHookStatusRequest, GetNotificationStatusRequest, GetRssStatusRequest,
-    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
-    GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest,
-    ImportStateResponse, Label, ListLabelsRequest, ListTorrentsRequest, MoveTorrentRequest,
-    PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest,
-    RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
-    RenameTorrentFileRequest, ResumeTorrentRequest, ScanAutoAddRequest,
+    GetDisksRequest, GetHookStatusRequest, GetNotificationStatusRequest, GetPieceMapRequest,
+    GetRssStatusRequest, GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest,
+    GetTorrentPeersRequest, GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest,
+    ImportStateRequest, ImportStateResponse, Label, ListLabelsRequest, ListTorrentsRequest,
+    MoveTorrentRequest, PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection,
+    RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
+    RemoveTrackerRequest, RenameTorrentFileRequest, ResumeTorrentRequest, ScanAutoAddRequest,
     SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
     SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest, SetWebSeedsRequest,
     SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
@@ -244,6 +244,11 @@ enum Command {
     },
     /// Session totals: bytes, ratio, peer count and uptime.
     Stats,
+    /// Show which pieces of a torrent are on disk (the piece map)
+    Pieces {
+        /// Torrent id.
+        id: u64,
+    },
     /// List the files of one torrent; `--set` changes their priorities.
     Files {
         /// Torrent id.
@@ -549,6 +554,41 @@ impl Action {
 ///
 /// Unlisted files keep libtorrent's normal priority, so a single skip does not
 /// silently reset the rest of the torrent.
+/// One bit per piece, LSB first: the same packing the daemon sends.
+fn piece_has(bits: &[u8], piece: u32) -> bool {
+    bits.get((piece / 8) as usize)
+        .is_some_and(|byte| byte & (1u8 << (piece % 8)) != 0)
+}
+
+/// A fixed 64x12 grid, one cell per piece range: full, mostly, some, none.
+fn piece_grid(bits: &[u8], num_pieces: u32) -> Vec<String> {
+    const COLUMNS: u32 = 64;
+    const ROWS: u32 = 12;
+    let per_cell = num_pieces.div_ceil(COLUMNS * ROWS).max(1);
+    let mut rows = Vec::with_capacity(ROWS as usize);
+    for row in 0..ROWS {
+        let mut line = String::with_capacity(COLUMNS as usize);
+        for column in 0..COLUMNS {
+            let start = (row * COLUMNS + column) * per_cell;
+            if start >= num_pieces {
+                line.push(' ');
+                continue;
+            }
+            let end = (start + per_cell).min(num_pieces);
+            let have = (start..end).filter(|piece| piece_has(bits, *piece)).count() as u32;
+            let quarters = have * 4 / (end - start).max(1);
+            line.push(match quarters {
+                4 => '█',
+                3 => '▓',
+                1..=2 => '▒',
+                _ => '·',
+            });
+        }
+        rows.push(line);
+    }
+    rows
+}
+
 fn parse_file_priorities(spec: &str, file_count: usize) -> Result<Vec<i32>, CliError> {
     let mut priorities = vec![4_i32; file_count];
     for part in spec.split(',').filter(|part| !part.trim().is_empty()) {
@@ -1557,6 +1597,43 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 println!("torrents:   {}", stats.torrent_count);
                 println!("peers:      {}", stats.peers);
                 println!("uptime:     {}s", stats.uptime_secs);
+            }
+        }
+        Command::Pieces { id } => {
+            let map = client
+                .get_piece_map(GetPieceMapRequest { id })
+                .await?
+                .into_inner();
+            let have = (0..map.num_pieces)
+                .filter(|piece| piece_has(&map.bits, *piece))
+                .count() as u32;
+            let percent = if map.num_pieces == 0 {
+                0.0
+            } else {
+                f64::from(have) * 100.0 / f64::from(map.num_pieces)
+            };
+            if json {
+                output::print_json(&json!({
+                    "id": id,
+                    "num_pieces": map.num_pieces,
+                    "piece_size": map.piece_size,
+                    "have": have,
+                    "missing": map.num_pieces.saturating_sub(have),
+                    "percent": percent,
+                    // Packed bitfield, hex: one bit per piece, LSB first.
+                    "bits_hex": map.bits.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+                }));
+            } else {
+                println!(
+                    "{:<12}{} x {}",
+                    "pieces:",
+                    map.num_pieces,
+                    output::format_bytes(u64::from(map.piece_size))
+                );
+                println!("{:<12}{} ({:.1}%)", "have:", have, percent);
+                for line in piece_grid(&map.bits, map.num_pieces) {
+                    println!("  {line}");
+                }
             }
         }
         Command::Files { id, set } => {

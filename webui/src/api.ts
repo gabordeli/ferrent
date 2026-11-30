@@ -23,6 +23,7 @@ import type {
   Session,
   Torrent,
   TorrentDetail,
+  TorrentPieces,
   TorrentFiles,
   TorrentFilters,
   TorrentIds,
@@ -382,6 +383,10 @@ export async function bulkAction(payload: BulkActionPayload): Promise<BulkResult
 
 export function getTorrent(id: string): Promise<TorrentDetail> {
   return request<FerrentTorrent>(`/api/torrents/${encodeURIComponent(id)}`).then(detailOf);
+}
+
+export function getTorrentPieces(id: string): Promise<TorrentPieces> {
+  return request<TorrentPieces>(`/api/torrents/${encodeURIComponent(id)}/pieces`);
 }
 
 export function getTorrentFiles(

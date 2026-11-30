@@ -16,8 +16,8 @@ pub use libtorrent::{LibtorrentEngine, make_torrent};
 pub use mock::MockEngine;
 pub use types::{
     AddTorrent, CreateTorrentSpec, CreatedTorrent, EngineError, EngineEvent, EngineSettings,
-    NetworkStatus, QueueDirection, TorrentFileInfo, TorrentId, TorrentLimits, TorrentPeerInfo,
-    TorrentSource, TorrentState, TorrentStatus, TorrentTrackerInfo,
+    NetworkStatus, PieceMap, QueueDirection, TorrentFileInfo, TorrentId, TorrentLimits,
+    TorrentPeerInfo, TorrentSource, TorrentState, TorrentStatus, TorrentTrackerInfo,
 };
 
 /// Version of the engine crate, reported in diagnostics.

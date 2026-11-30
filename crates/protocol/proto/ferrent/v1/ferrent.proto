@@ -23,6 +23,9 @@ service Ferrent {
   // Returns the file list of one torrent.
   rpc GetTorrentFiles(GetTorrentFilesRequest) returns (GetTorrentFilesResponse);
 
+  // Which pieces of a torrent are on disk (the piece map).
+  rpc GetPieceMap(GetPieceMapRequest) returns (GetPieceMapResponse);
+
   // Replaces the per-file priorities of one torrent (0 skip, 1 low, 4 normal,
   // 7 high). The list must have one entry per file, in file order.
   rpc SetFilePriorities(SetFilePrioritiesRequest) returns (SetFilePrioritiesResponse);
@@ -701,6 +704,19 @@ message GetTorrentFilesRequest {
 
 message GetTorrentFilesResponse {
   repeated TorrentFile files = 1;
+}
+
+message GetPieceMapRequest {
+  uint64 id = 1;
+}
+
+message GetPieceMapResponse {
+  uint32 num_pieces = 1;
+  // Bytes per piece; 0 while the metadata is not available.
+  uint32 piece_size = 2;
+  // One bit per piece, LSB first in each byte: set means the piece is here.
+  // About 128 KB for one million pieces.
+  bytes bits = 3;
 }
 
 message SetFilePrioritiesRequest {

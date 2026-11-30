@@ -96,7 +96,9 @@ a viselkedési korlátok a [limitations.md](limitations.md)-ben.
 - **Torrent-név átnevezése** – a fájlnév-átnevezés kész, a torrent neve nem.
 - **Port-teszt / random port + UPnP mapping státusz** – a config kapcsolói
   megvannak, a futásidejű visszajelzés nem.
-- **Darabtérkép nézet** – fájlszintű prioritás van, darabszintű nézet nincs.
+- **Darabtérkép** – a nézet kész (GUI *Darabok* fül, web canvas, `ferrent-cli pieces`);
+  a darabszintű **prioritás** (első/utolsó darab jelölő) még nincs, ezért a web
+  options panel jelölője nem perzisztál.
 - **SMTP e-mail értesítés** – webhook/Telegram/Web Push van, e-mail nincs
   (v1-ben nem cél).
 - **Prevent-suspend** – desktop-only, alacsony prioritás.

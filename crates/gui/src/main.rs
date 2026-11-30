@@ -225,6 +225,8 @@ enum Message {
     FileDropped(PathBuf),
     /// Positional arguments another GUI process handed over (it exited).
     InstancePaths(Vec<PathBuf>),
+    /// A piece map arrived for one torrent.
+    PiecesLoaded(u64, Result<connection::Pieces, String>),
     /// The website's published release, when the check succeeded.
     VersionChecked(Option<update::Release>),
     /// Open the download page for the published release.
@@ -380,6 +382,7 @@ enum DetailsPayload {
     Files(Vec<TorrentFile>),
     Peers(Vec<TorrentPeer>),
     Trackers(Vec<TorrentTracker>),
+    Pieces(connection::Pieces),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -390,6 +393,7 @@ enum DetailsTab {
     Peers,
     Trackers,
     Stats,
+    Pieces,
     Activity,
 }
 
@@ -401,6 +405,7 @@ impl DetailsTab {
             Self::Peers => i18n::t("Peers"),
             Self::Trackers => i18n::t("Trackers"),
             Self::Stats => i18n::t("Stats"),
+            Self::Pieces => i18n::t("Pieces"),
             Self::Activity => i18n::t("Activity"),
         }
     }
@@ -1137,6 +1142,19 @@ impl App {
             Message::ToggleSearch => self.toggle_search(),
             Message::TorrentAdded(result) => self.torrent_added(result),
             Message::FileDropped(path) => self.file_dropped(path),
+            Message::PiecesLoaded(id, result) => {
+                // A poll may answer after the user switched tabs or rows.
+                if self.details_tab == DetailsTab::Pieces && self.details_for == Some(id) {
+                    match result {
+                        Ok(pieces) => {
+                            self.details_payload = Some(DetailsPayload::Pieces(pieces));
+                            self.details_error = None;
+                        }
+                        Err(error) => self.details_error = Some(error),
+                    }
+                }
+                Task::none()
+            }
             Message::VersionChecked(release) => {
                 self.update = release;
                 Task::none()
@@ -2210,7 +2228,20 @@ impl App {
             }
             _ => Task::none(),
         };
-        Task::batch([refresh, status, self.schedule_poll()])
+        // The piece map is the one details view that keeps moving; it is one
+        // packed bitfield (32 KB for 256 K pieces), so a one-second refresh
+        // costs less than the page itself.
+        let pieces = match (&self.client, self.details_tab, self.details_for) {
+            (Some(client), DetailsTab::Pieces, Some(id)) => {
+                let client = client.clone();
+                Task::perform(
+                    async move { connection::piece_map(&client, id).await },
+                    move |result| Message::PiecesLoaded(id, result),
+                )
+            }
+            _ => Task::none(),
+        };
+        Task::batch([refresh, status, pieces, self.schedule_poll()])
     }
 
     fn page_loaded(
@@ -7018,6 +7049,7 @@ impl App {
             DetailsTab::Peers,
             DetailsTab::Trackers,
             DetailsTab::Stats,
+            DetailsTab::Pieces,
             DetailsTab::Activity,
         ]
         .into_iter()
@@ -7087,6 +7119,10 @@ impl App {
         self.details_payload = None;
         self.details_error = None;
         match self.details_tab {
+            DetailsTab::Pieces => Task::perform(
+                async move { connection::piece_map(&client, id).await },
+                move |result| Message::PiecesLoaded(id, result),
+            ),
             DetailsTab::Files => Task::perform(
                 async move {
                     connection::files(&client, id)
@@ -7255,8 +7291,51 @@ impl App {
             DetailsTab::Peers => self.peers_body(),
             DetailsTab::Trackers => self.trackers_body(),
             DetailsTab::Stats => self.stats_body(),
+            DetailsTab::Pieces => self.pieces_body(),
             DetailsTab::Activity => self.activity_body(),
         }
+    }
+
+    fn pieces_body(&self) -> Element<'_, Message> {
+        let dim = theme::text_secondary();
+        let Some(DetailsPayload::Pieces(pieces)) = &self.details_payload else {
+            return text(i18n::t("Loading the piece map…"))
+                .size(11)
+                .color(dim)
+                .into();
+        };
+        let percent = if pieces.num_pieces == 0 {
+            0.0
+        } else {
+            f64::from(pieces.have) * 100.0 / f64::from(pieces.num_pieces)
+        };
+        column![
+            row![
+                text(i18n::t_fmt(
+                    "{} of {} pieces on disk",
+                    &[&pieces.have.to_string(), &pieces.num_pieces.to_string()],
+                ))
+                .size(11)
+                .color(dim),
+                text(format!("{percent:.1}%"))
+                    .size(11)
+                    .color(theme::success()),
+                text(format_size(u64::from(pieces.piece_size)))
+                    .size(11)
+                    .color(dim),
+                text(i18n::t("Green: on disk · pale: partial"))
+                    .size(10)
+                    .color(theme::text_muted()),
+            ]
+            .spacing(14),
+            iced::widget::canvas(PieceGrid {
+                grid: pieces.grid.clone(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fill),
+        ]
+        .spacing(6)
+        .into()
     }
 
     fn files_body(&self) -> Element<'_, Message> {
@@ -7865,6 +7944,48 @@ fn format_uptime(seconds: i64) -> String {
         format!("{hours}h {minutes}m")
     } else {
         format!("{minutes}m")
+    }
+}
+
+/// The pre-aggregated piece grid, drawn as one rectangle per cell.
+struct PieceGrid {
+    grid: Vec<u8>,
+}
+
+impl iced::widget::canvas::Program<Message> for PieceGrid {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        use iced::widget::canvas;
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let columns = f32::from(u16::try_from(connection::PIECE_GRID_COLUMNS).unwrap_or(u16::MAX));
+        let rows = f32::from(u16::try_from(connection::PIECE_GRID_ROWS).unwrap_or(u16::MAX));
+        let cell_width = bounds.width / columns;
+        let cell_height = bounds.height / rows;
+        let empty = theme::bg_secondary();
+        for (index, level) in self.grid.iter().enumerate() {
+            let column = (index as u32 % connection::PIECE_GRID_COLUMNS) as f32;
+            let row = (index as u32 / connection::PIECE_GRID_COLUMNS) as f32;
+            let color = match level {
+                4 => theme::success(),
+                3 => theme::cyan(),
+                1..=2 => theme::mix(theme::success(), empty, 0.55),
+                _ => empty,
+            };
+            frame.fill_rectangle(
+                iced::Point::new(column * cell_width, row * cell_height),
+                iced::Size::new((cell_width - 0.5).max(0.5), (cell_height - 0.5).max(0.5)),
+                color,
+            );
+        }
+        vec![frame.into_geometry()]
     }
 }
 

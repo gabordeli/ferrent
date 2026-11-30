@@ -70,7 +70,7 @@ külön: [docs/platform-support.md](platform-support.md).
 | Copy Completed | 🔌 | label `move_completed_path` / DiskGuard zóna |
 | NetWatcher | 🔌 | netbind |
 | ltConfig | 🟡 | a config TOML néhány libtorrent-kapcsolót ad (limit, aktív, interfész) |
-| Pieces (darab-prioritás) | 🟡 | fájlonkénti prioritás ✅ (M10-T2, RPC + GUI + CLI); darab-térkép nézet nincs; a web options panel „első/utolsó darab” jelölője jelenleg nem perzisztál |
+| Pieces (darab-prioritás) | 🟡 | fájlonkénti prioritás ✅ (M10-T2); **darabtérkép nézet ✅** (GetPieceMap RPC, GUI *Darabok* fül, web canvas, `ferrent-cli pieces [--json]`, 2026-11-30); a darabszintű prioritás (első/utolsó darab) és a web options panel jelölőjének perzisztálása még hiányzik |
 | SequentialDownload | ✅ | sor-menü + `add --sequential` + `set --sequential` + web toggle (M12-T1) |
 | PreventSuspend | ❌ | desktop-only, alacsony prioritás |
 | Streaming | ❌ | nincs HTTP stream a letöltés közben |

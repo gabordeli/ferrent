@@ -126,6 +126,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/torrents/bulk", post(api::bulk))
         .route("/api/torrents/{id}", get(api::detail).delete(api::remove))
         .route("/api/torrents/{id}/files", get(api::files))
+        .route("/api/torrents/{id}/pieces", get(api::pieces))
         .route("/api/torrents/{id}/peers", get(api::peers))
         .route(
             "/api/torrents/{id}/trackers",

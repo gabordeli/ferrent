@@ -80,6 +80,10 @@ enum Command {
         id: TorrentId,
         reply: Sender<Result<Vec<crate::TorrentFileInfo>, EngineError>>,
     },
+    PieceMap {
+        id: TorrentId,
+        reply: Sender<Result<Option<crate::PieceMap>, EngineError>>,
+    },
     ForceRecheck {
         id: TorrentId,
         reply: Sender<Result<(), EngineError>>,
@@ -309,6 +313,12 @@ impl TorrentEngine for LibtorrentEngine {
     fn files(&mut self, id: TorrentId) -> Result<Vec<crate::TorrentFileInfo>, EngineError> {
         let (reply, response) = mpsc::channel();
         self.send(Command::Files { id, reply })?;
+        Self::recv(response)
+    }
+
+    fn piece_map(&mut self, id: TorrentId) -> Result<Option<crate::PieceMap>, EngineError> {
+        let (reply, response) = mpsc::channel();
+        self.send(Command::PieceMap { id, reply })?;
         Self::recv(response)
     }
 
@@ -645,6 +655,18 @@ fn run_worker(
                 } else {
                     Err(EngineError::NotFound { id })
                 });
+            }
+            Ok(Command::PieceMap { id, reply }) => {
+                let map = session.piece_map(id);
+                let _ = reply.send(Ok(if map.num_pieces == 0 {
+                    None
+                } else {
+                    Some(crate::PieceMap {
+                        num_pieces: map.num_pieces,
+                        piece_size: map.piece_size,
+                        bits: map.bits,
+                    })
+                }));
             }
             Ok(Command::Files { id, reply }) => {
                 let files = session

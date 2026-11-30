@@ -1619,6 +1619,14 @@ strong.up {
   padding-top: 12px;
 }
 
+.pieces-canvas {
+  display: block;
+  width: 100%;
+  height: 150px;
+  border-radius: 6px;
+  background: var(--surface-2, rgba(127, 137, 152, 0.08));
+}
+
 .files-head {
   display: flex;
   align-items: baseline;

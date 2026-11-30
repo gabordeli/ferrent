@@ -25,6 +25,7 @@ a daemon tokent. TLS-t a reverse proxy ad; a gateway loopbacken figyel.
 | GET | `/api/torrents` | lapozott lista; query: `filter`, `state`, `label`, `sort`, `desc`, `offset`, `limit` (max 1000, alap 100) |
 | GET | `/api/torrents/{id}` | egy torrent |
 | GET | `/api/torrents/{id}/files` | `{"files":[{"path","size","progress","priority"}]}` |
+| GET | `/api/torrents/{id}/pieces` | `{"num_pieces","piece_size","have","columns","rows","grid"}` — a `grid` 100×24, cellánként 0–4 (a darabtartomány negyedei); a gateway aggregál, hogy a böngésző ne kapjon darabonkénti bitet |
 | GET | `/api/torrents/{id}/peers` | `{"peers":[{"endpoint","client","progress","download_rate","upload_rate"}]}` |
 | GET | `/api/torrents/{id}/trackers` | `{"id","trackers":[{"url","status","seeds","leechers","message","next_announce","fails"}]}` |
 | POST | `/api/torrents/{id}/trackers` | `{"url":"udp://…"}` → a frissített tracker lista |

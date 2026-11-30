@@ -73,6 +73,13 @@ pub(crate) mod ffi {
         peers: i32,
     }
 
+    struct FfiPieceMap {
+        num_pieces: u32,
+        piece_size: u32,
+        /// One bit per piece, LSB first: set means the piece is on disk.
+        bits: Vec<u8>,
+    }
+
     struct FfiNetworkStatus {
         listen_port: u16,
         has_incoming_connections: bool,
@@ -162,6 +169,7 @@ pub(crate) mod ffi {
         fn trackers(self: &Session, id: u64) -> Vec<FfiTracker>;
         fn force_announce(self: Pin<&mut Session>, id: u64) -> bool;
         fn network_status(self: &Session) -> FfiNetworkStatus;
+        fn piece_map(self: &Session, id: u64) -> FfiPieceMap;
         fn poll_events(self: Pin<&mut Session>) -> Vec<FfiEvent>;
         fn request_updates(self: Pin<&mut Session>);
         fn set_settings(

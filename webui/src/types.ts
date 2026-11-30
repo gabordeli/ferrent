@@ -139,6 +139,16 @@ export interface TorrentDetail extends Torrent {
   trackers: TorrentTracker[];
 }
 
+export interface TorrentPieces {
+  num_pieces: number;
+  piece_size: number;
+  have: number;
+  columns: number;
+  rows: number;
+  /** Row-major, each cell 0..=4: quarters of the piece range present. */
+  grid: number[];
+}
+
 export interface TorrentFile {
   index: number;
   path: string;

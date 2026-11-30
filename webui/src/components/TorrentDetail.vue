@@ -10,6 +10,7 @@ import {
   formatRate,
   stateClass,
 } from "../format";
+import { nextTick } from "vue";
 import { locale, stateLabel, t } from "../i18n";
 import type {
   FilePriorityPayload,
@@ -18,6 +19,7 @@ import type {
   TorrentDetail,
   TorrentFile,
   TorrentOptions,
+  TorrentPieces,
 } from "../types";
 import DirectoryPicker from "./DirectoryPicker.vue";
 
@@ -39,6 +41,54 @@ const detail = ref<TorrentDetail | null>(null);
 const files = ref<TorrentFile[]>([]);
 const filesTotal = ref(0);
 const filesLoading = ref(false);
+// The piece map is aggregated on the gateway to a fixed grid, so the canvas
+// draws 2400 rectangles whatever the torrent size.
+const pieces = ref<TorrentPieces | null>(null);
+const piecesCanvas = ref<HTMLCanvasElement | null>(null);
+let piecesTimer: ReturnType<typeof setInterval> | null = null;
+
+function drawPieces() {
+  const canvas = piecesCanvas.value;
+  const data = pieces.value;
+  if (!canvas || !data) return;
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 600;
+  const height = canvas.clientHeight || 150;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const cellWidth = width / data.columns;
+  const cellHeight = height / data.rows;
+  for (let index = 0; index < data.grid.length; index += 1) {
+    const level = data.grid[index] ?? 0;
+    context.fillStyle =
+      level >= 4
+        ? "#22c55e"
+        : level === 3
+          ? "rgba(34, 197, 94, 0.72)"
+          : level > 0
+            ? "rgba(34, 197, 94, 0.42)"
+            : "rgba(127, 137, 152, 0.18)";
+    context.fillRect(
+      (index % data.columns) * cellWidth,
+      Math.floor(index / data.columns) * cellHeight,
+      Math.max(cellWidth - 1, 1),
+      Math.max(cellHeight - 1, 1),
+    );
+  }
+}
+
+async function loadPieces() {
+  try {
+    pieces.value = await api.getTorrentPieces(props.torrentId);
+    await nextTick();
+    drawPieces();
+  } catch {
+    // A torrent without metadata yet has no map; the next tick retries.
+  }
+}
 const filesBusy = ref(false);
 const fileQuery = ref("");
 const loading = ref(true);
@@ -521,10 +571,13 @@ watch(
 
 onMounted(() => {
   void loadDetail();
+  void loadPieces();
+  piecesTimer = setInterval(() => void loadPieces(), 2000);
   backButton.value?.focus();
   if (dialogEl.value) releaseFocus = trapFocus(dialogEl.value);
 });
 onBeforeUnmount(() => {
+  if (piecesTimer) clearInterval(piecesTimer);
   releaseFocus?.();
   clearTimeout(fileSearchTimer.value);
 });
@@ -1004,6 +1057,21 @@ onBeforeUnmount(() => {
           </template>
           <p v-else class="readonly-note">{{ t("auth.readonly") }}</p>
 
+          <section class="pieces">
+            <header class="files-head">
+              <h3>{{ t("detail.pieces") }}</h3>
+              <span v-if="pieces">
+                {{
+                  t("detail.piecesHave", {
+                    have: pieces.have.toLocaleString(locale),
+                    total: pieces.num_pieces.toLocaleString(locale),
+                  })
+                }}
+                · {{ formatBytes(pieces.piece_size) }}
+              </span>
+            </header>
+            <canvas ref="piecesCanvas" class="pieces-canvas" />
+          </section>
           <section class="files">
             <header class="files-head">
               <h3>{{ t("detail.files") }} <small v-if="filesTotal">({{ filesTotal }})</small></h3>

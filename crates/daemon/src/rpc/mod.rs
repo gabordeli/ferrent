@@ -21,27 +21,27 @@ use ferrent_protocol::v1::{
     ForceAnnounceRequest, ForceAnnounceResponse, GetAutoAddStatusRequest, GetAutoAddStatusResponse,
     GetConfigRequest, GetConfigResponse, GetDisksRequest, GetDisksResponse, GetHookStatusRequest,
     GetHookStatusResponse, GetNotificationStatusRequest, GetNotificationStatusResponse,
-    GetRssStatusRequest, GetRssStatusResponse, GetStatsRequest, GetStatsResponse, GetStatusRequest,
-    GetStatusResponse, GetTorrentFilesRequest, GetTorrentFilesResponse, GetTorrentPeersRequest,
-    GetTorrentPeersResponse, GetTorrentRequest, GetTorrentResponse, GetTorrentTrackersRequest,
-    GetTorrentTrackersResponse, GetWebSeedsRequest, GetWebSeedsResponse, HookRun as ProtoHookRun,
-    ImportOutcome, ImportPreviewRequest, ImportPreviewResponse, ImportStateRequest,
-    ImportStateResponse, ImportTorrentEntry, Label as ProtoLabel, LabelEntry, LabelResponse,
-    ListLabelsRequest, ListLabelsResponse, ListTorrentsRequest, ListTorrentsResponse,
-    MoveTorrentRequest, MoveTorrentResponse, PauseTorrentRequest, PauseTorrentResponse,
-    PreviewRssFeedRequest, PreviewRssFeedResponse, Progress, QueueDirection as ProtoQueueDirection,
-    RecheckTorrentRequest, RecheckTorrentResponse, RefreshBlocklistRequest,
-    RefreshBlocklistResponse, RelocateTorrentRequest, RelocateTorrentResponse,
-    RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest, RemoveTrackerResponse,
-    Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, ResumeTorrentRequest,
-    ResumeTorrentResponse, RssPreviewItem, ScanAutoAddRequest, ScanAutoAddResponse,
-    SendTestNotificationRequest, SendTestNotificationResponse, SetConfigRequest, SetConfigResponse,
-    SetFilePrioritiesRequest, SetFilePrioritiesResponse, SetSequentialRequest,
-    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
-    SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse, SetWebSeedsRequest,
-    SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest, TestListenPortResponse,
-    Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState, TorrentTracker,
-    UpdateLabelRequest, WatchRequest, WatchResponse,
+    GetPieceMapRequest, GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse,
+    GetStatsRequest, GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
+    GetTorrentFilesResponse, GetTorrentPeersRequest, GetTorrentPeersResponse, GetTorrentRequest,
+    GetTorrentResponse, GetTorrentTrackersRequest, GetTorrentTrackersResponse, GetWebSeedsRequest,
+    GetWebSeedsResponse, HookRun as ProtoHookRun, ImportOutcome, ImportPreviewRequest,
+    ImportPreviewResponse, ImportStateRequest, ImportStateResponse, ImportTorrentEntry,
+    Label as ProtoLabel, LabelEntry, LabelResponse, ListLabelsRequest, ListLabelsResponse,
+    ListTorrentsRequest, ListTorrentsResponse, MoveTorrentRequest, MoveTorrentResponse,
+    PauseTorrentRequest, PauseTorrentResponse, PreviewRssFeedRequest, PreviewRssFeedResponse,
+    Progress, QueueDirection as ProtoQueueDirection, RecheckTorrentRequest, RecheckTorrentResponse,
+    RefreshBlocklistRequest, RefreshBlocklistResponse, RelocateTorrentRequest,
+    RelocateTorrentResponse, RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest,
+    RemoveTrackerResponse, Removed, RenameTorrentFileRequest, RenameTorrentFileResponse,
+    ResumeTorrentRequest, ResumeTorrentResponse, RssPreviewItem, ScanAutoAddRequest,
+    ScanAutoAddResponse, SendTestNotificationRequest, SendTestNotificationResponse,
+    SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest, SetFilePrioritiesResponse,
+    SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse,
+    SetTorrentLabelRequest, SetTorrentLabelResponse, SetTorrentLimitsRequest,
+    SetTorrentLimitsResponse, SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged,
+    TestListenPortRequest, TestListenPortResponse, Torrent, TorrentFile, TorrentFinished,
+    TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, WatchRequest, WatchResponse,
 };
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
@@ -1336,6 +1336,23 @@ impl Ferrent for FerrentService {
                     priority: file.priority,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn get_piece_map(
+        &self,
+        request: Request<GetPieceMapRequest>,
+    ) -> Result<Response<GetPieceMapResponse>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let id = request.into_inner().id;
+        let map = self
+            .with_engine(move |engine| engine.piece_map(id))
+            .await?
+            .ok_or_else(|| Status::not_found(format!("torrent {id} not found")))?;
+        Ok(Response::new(GetPieceMapResponse {
+            num_pieces: map.num_pieces,
+            piece_size: map.piece_size,
+            bits: map.bits,
         }))
     }
 

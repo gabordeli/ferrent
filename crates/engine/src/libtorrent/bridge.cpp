@@ -612,6 +612,33 @@ bool Session::force_announce(uint64_t id) {
     return true;
 }
 
+FfiPieceMap Session::piece_map(uint64_t id) const {
+    FfiPieceMap out{};
+    auto it = impl_->handles.find(id);
+    if (it == impl_->handles.end()) {
+        return out;
+    }
+    auto status = it->second.status(lt::torrent_handle::query_pieces);
+    out.num_pieces = static_cast<uint32_t>(status.num_pieces);
+    auto info = it->second.torrent_file();
+    out.piece_size = info ? static_cast<uint32_t>(info->piece_length()) : 0;
+    if (status.pieces.empty()) {
+        return out;
+    }
+    int const pieces = status.pieces.size();
+    size_t const bytes = static_cast<size_t>((pieces + 7) / 8);
+    out.bits.reserve(bytes);
+    for (size_t index = 0; index < bytes; ++index) {
+        out.bits.push_back(0);
+    }
+    for (int piece = 0; piece < pieces; ++piece) {
+        if (status.pieces.get_bit(piece)) {
+            out.bits[static_cast<size_t>(piece / 8)] |= static_cast<uint8_t>(1u << (piece % 8));
+        }
+    }
+    return out;
+}
+
 FfiNetworkStatus Session::network_status() const {
     FfiNetworkStatus out{};
     out.listen_port = impl_->session.listen_port();
