@@ -121,6 +121,27 @@ A művelet ismételhető (idempotens), és ugyanazt a kódot használja, mint a
 
 ![A tábla az import után](images/import-paused-table.png)
 
+## Felhasználók és szerepek (Beállítások → Felhasználók)
+
+A `token_file` tokenje mindig `admin`; a fül a `[[auth.user]]` bejegyzéseket
+listázza (név, szerep, van-e token / jelszó) és kezeli:
+
+- **Név** beírása (vagy egy sorra kattintás) kiválasztja a célt.
+- **Hozzáadás**: létrehozza a felhasználót a kiválasztott szereppel; a tokent
+  **egyszer** kiírja (a config csak a SHA-256-ot tárolja).
+- **Jelszó beállítása**: argon2 hash-t ír, ez a webes belépéshez kell.
+- **Szerep beállítása**: `viewer` (olvas) / `operator` (torrentek) /
+  `admin` (config és felhasználók).
+- **Új token**: a régi token azonnal érvényét veszti.
+- **Törlés** (piros): a felhasználó és a tokenje megszűnik.
+
+Alatta a **Legutóbbi műveletek**: a naplózott módosítások (ki, mit, mikor),
+a daemon audit-gyűrűjéből (500 bejegyzés). A státuszsor bal oldalán a
+`mint <név> (<szerep>)` a token mögötti felet mutatja; a `viewer` írásra
+`PermissionDenied`-t kap (a GUI hibaüzenetben kiírja).
+
+![Felhasználók fül](images/settings-users.png)
+
 ## Billentyűparancsok
 
 | Billentyű | Művelet |

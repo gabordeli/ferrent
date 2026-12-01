@@ -15,44 +15,49 @@ use ferrent_engine::{
 use ferrent_protocol::v1::ferrent_server::{Ferrent, FerrentServer};
 use ferrent_protocol::v1::watch_response::Event as WatchEvent;
 use ferrent_protocol::v1::{
-    AddTorrentRequest, AddTorrentResponse, AddTrackerRequest, AddTrackerResponse, AutoAddDirStatus,
-    ConfigChanged, CreateLabelRequest, CreateTorrentRequest, CreateTorrentResponse,
-    DeleteLabelRequest, DeleteLabelResponse, Disk as ProtoDisk, DiskZone as ProtoDiskZone,
-    ForceAnnounceRequest, ForceAnnounceResponse, GetAutoAddStatusRequest, GetAutoAddStatusResponse,
-    GetConfigRequest, GetConfigResponse, GetDisksRequest, GetDisksResponse, GetHookStatusRequest,
-    GetHookStatusResponse, GetNotificationStatusRequest, GetNotificationStatusResponse,
-    GetPieceMapRequest, GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse,
-    GetStatsRequest, GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
+    AddTorrentRequest, AddTorrentResponse, AddTrackerRequest, AddTrackerResponse, AuditEntry,
+    AuthenticateRequest, AuthenticateResponse, AutoAddDirStatus, ConfigChanged, CreateLabelRequest,
+    CreateTorrentRequest, CreateTorrentResponse, CreateUserRequest, CreateUserResponse,
+    DeleteLabelRequest, DeleteLabelResponse, DeleteUserRequest, DeleteUserResponse,
+    Disk as ProtoDisk, DiskZone as ProtoDiskZone, ForceAnnounceRequest, ForceAnnounceResponse,
+    GetAutoAddStatusRequest, GetAutoAddStatusResponse, GetConfigRequest, GetConfigResponse,
+    GetDisksRequest, GetDisksResponse, GetHookStatusRequest, GetHookStatusResponse,
+    GetNotificationStatusRequest, GetNotificationStatusResponse, GetPieceMapRequest,
+    GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse, GetStatsRequest,
+    GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
     GetTorrentFilesResponse, GetTorrentPeersRequest, GetTorrentPeersResponse, GetTorrentRequest,
     GetTorrentResponse, GetTorrentTrackersRequest, GetTorrentTrackersResponse, GetWebSeedsRequest,
     GetWebSeedsResponse, HookRun as ProtoHookRun, ImportOutcome, ImportPreviewRequest,
     ImportPreviewResponse, ImportStateRequest, ImportStateResponse, ImportTorrentEntry,
-    Label as ProtoLabel, LabelEntry, LabelResponse, ListLabelsRequest, ListLabelsResponse,
-    ListTorrentsRequest, ListTorrentsResponse, MoveTorrentRequest, MoveTorrentResponse,
+    Label as ProtoLabel, LabelEntry, LabelResponse, ListAuditRequest, ListAuditResponse,
+    ListLabelsRequest, ListLabelsResponse, ListTorrentsRequest, ListTorrentsResponse,
+    ListUsersRequest, ListUsersResponse, MoveTorrentRequest, MoveTorrentResponse,
     PauseTorrentRequest, PauseTorrentResponse, PreviewRssFeedRequest, PreviewRssFeedResponse,
     Progress, QueueDirection as ProtoQueueDirection, RecheckTorrentRequest, RecheckTorrentResponse,
     RefreshBlocklistRequest, RefreshBlocklistResponse, RelocateTorrentRequest,
     RelocateTorrentResponse, RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest,
     RemoveTrackerResponse, Removed, RenameTorrentFileRequest, RenameTorrentFileResponse,
-    ResumeTorrentRequest, ResumeTorrentResponse, RssPreviewItem, ScanAutoAddRequest,
+    ResumeTorrentRequest, ResumeTorrentResponse, RevokeSessionRequest, RevokeSessionResponse,
+    RotateUserTokenRequest, RotateUserTokenResponse, RssPreviewItem, ScanAutoAddRequest,
     ScanAutoAddResponse, SendTestNotificationRequest, SendTestNotificationResponse,
     SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest, SetFilePrioritiesResponse,
     SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse,
     SetTorrentLabelRequest, SetTorrentLabelResponse, SetTorrentLimitsRequest,
-    SetTorrentLimitsResponse, SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged,
+    SetTorrentLimitsResponse, SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest,
+    SetUserRoleResponse, SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged,
     TestListenPortRequest, TestListenPortResponse, Torrent, TorrentFile, TorrentFinished,
-    TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, WatchRequest, WatchResponse,
+    TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, UserInfo, WatchRequest,
+    WatchResponse,
 };
-use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_stream::Stream;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{BroadcastStream, TcpListenerStream};
-use tonic::metadata::MetadataMap;
 use tonic::transport::{Identity, Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
+use crate::auth::{Actor, Auth, Role};
 use crate::config::{ConfigError, ConfigStore};
 use crate::control::{PauseReason, TorrentControl};
 use crate::labels::{self, Label as DomainLabel, LabelState};
@@ -61,35 +66,6 @@ use crate::state::{StateMirror, TorrentQuery, TorrentSort, run_mirror, state_cod
 use crate::store::StateStore;
 
 pub use tls::{TlsMaterial, bind_subjects};
-
-/// Bearer-token authentication.
-#[derive(Clone)]
-pub struct Auth {
-    token: String,
-}
-
-impl Auth {
-    #[must_use]
-    pub fn new(token: impl Into<String>) -> Self {
-        Self {
-            token: token.into(),
-        }
-    }
-
-    /// Validates the `authorization: Bearer <token>` metadata.
-    pub fn check(&self, metadata: &MetadataMap) -> Result<(), Status> {
-        let provided = metadata
-            .get("authorization")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        let expected = format!("Bearer {}", self.token);
-        if bool::from(provided.as_bytes().ct_eq(expected.as_bytes())) {
-            Ok(())
-        } else {
-            Err(Status::unauthenticated("missing or invalid bearer token"))
-        }
-    }
-}
 
 /// Snapshot of the mirror used by `GetStatus`.
 #[derive(Debug, Default)]
@@ -184,6 +160,54 @@ impl AppState {
             blocklist: Mutex::new(BlocklistStatus::default()),
             started_unix: chrono::Utc::now().timestamp(),
         }
+    }
+
+    /// Installs the configured users; the token file's token stays the admin.
+    pub fn set_users(&self, users: Vec<crate::auth::User>) {
+        self.auth.replace_users(users);
+    }
+
+    /// Appends one audit entry; a store failure only logs.
+    fn audit(&self, actor: &Actor, action: &str, target: impl Into<String>) {
+        let entry = crate::audit::Entry {
+            at_unix: chrono::Utc::now().timestamp(),
+            actor: actor.name.clone(),
+            role: actor.role.as_str().to_owned(),
+            action: action.to_owned(),
+            target: target.into(),
+        };
+        let mut store = self.store.lock().expect("store mutex poisoned");
+        if let Err(error) = crate::audit::record(&mut **store, &entry) {
+            eprintln!("audit: {error}");
+        }
+    }
+
+    /// Applies a user change to the config document, persists it and refreshes
+    /// the live directory. The whole document is validated before the write.
+    fn change_user(
+        &self,
+        actor: &Actor,
+        change: crate::users::Change<'_>,
+    ) -> Result<Option<String>, Status> {
+        let (action, target) = match change {
+            crate::users::Change::Create { name, .. } => ("user add", name),
+            crate::users::Change::Password { name, .. } => ("user password", name),
+            crate::users::Change::Role { name, .. } => ("user role", name),
+            crate::users::Change::Token { name } => ("user token", name),
+            crate::users::Change::Delete { name } => ("user delete", name),
+        };
+        let (action, target) = (action.to_owned(), target.to_owned());
+        let outcome =
+            crate::users::apply(&self.config.toml(), change).map_err(Status::invalid_argument)?;
+        let revision = self.config.revision();
+        let revision = self
+            .config
+            .apply_toml(&outcome.text, revision)
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        self.set_users(self.config.file().auth.users());
+        let _ = self.config_watch.send(revision);
+        self.audit(actor, &action, target);
+        Ok(outcome.token)
     }
 
     /// Applies one pause reason to many torrents.
@@ -511,7 +535,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<AddTorrentRequest>,
     ) -> Result<Response<AddTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        let actor = self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let label = crate::labels::Label::normalize_name(&request.label);
         if !label.is_empty()
@@ -597,6 +621,7 @@ impl Ferrent for FerrentService {
             Err(error) => return Err(engine_status(error)),
         };
         if !duplicate {
+            self.state.audit(&actor, "add", name.clone());
             let persisted = PersistedTorrent {
                 id,
                 name: name.clone(),
@@ -690,7 +715,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<ImportStateRequest>,
     ) -> Result<Response<ImportStateResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let metadata = request.metadata().clone();
         let request = request.into_inner();
         let report = import_report(
@@ -837,7 +862,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<PauseTorrentRequest>,
     ) -> Result<Response<PauseTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        let actor = self.state.auth.check_write(request.metadata())?;
         let id = request.into_inner().id;
         let paused = {
             let mut control = self
@@ -868,6 +893,7 @@ impl Ferrent for FerrentService {
             .await?;
         // The table is served from the mirror; the engine keeps the real state.
         self.refresh_mirror(vec![id]).await?;
+        self.state.audit(&actor, "pause", id.to_string());
         Ok(Response::new(PauseTorrentResponse {}))
     }
 
@@ -875,7 +901,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<ResumeTorrentRequest>,
     ) -> Result<Response<ResumeTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        let actor = self.state.auth.check_write(request.metadata())?;
         let id = request.into_inner().id;
         let (changed, paused) = {
             let mut control = self
@@ -887,6 +913,7 @@ impl Ferrent for FerrentService {
             (changed, control.is_paused(id))
         };
         if changed && !paused {
+            self.state.audit(&actor, "resume", id.to_string());
             self.with_engine(move |engine| engine.resume(id)).await?;
         }
         self.persist(move |store| persist::save_paused(store, id, false))
@@ -900,7 +927,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<RemoveTorrentRequest>,
     ) -> Result<Response<RemoveTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        let actor = self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let id = request.id;
         let delete_files = request.delete_files;
@@ -930,6 +957,7 @@ impl Ferrent for FerrentService {
             .remove_torrent(id);
         self.persist(move |store| persist::remove_torrent(store, id))
             .await?;
+        self.state.audit(&actor, "remove", id.to_string());
         Ok(Response::new(RemoveTorrentResponse {}))
     }
 
@@ -937,7 +965,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<MoveTorrentRequest>,
     ) -> Result<Response<MoveTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let id = request.id;
         let up = direction_from_proto(request.direction) == ferrent_engine::QueueDirection::Up;
@@ -951,7 +979,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<RelocateTorrentRequest>,
     ) -> Result<Response<RelocateTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let id = request.id;
         let path = PathBuf::from(request.path.trim());
@@ -1009,7 +1037,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<CreateLabelRequest>,
     ) -> Result<Response<LabelResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let label = label_from_proto(request.into_inner().label.unwrap_or_default())?;
         {
             let mut state = self.state.labels.lock().expect("label state poisoned");
@@ -1031,7 +1059,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<UpdateLabelRequest>,
     ) -> Result<Response<LabelResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let label = label_from_proto(request.into_inner().label.unwrap_or_default())?;
         {
             let mut state = self.state.labels.lock().expect("label state poisoned");
@@ -1053,7 +1081,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<DeleteLabelRequest>,
     ) -> Result<Response<DeleteLabelResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let name = DomainLabel::normalize_name(&request.into_inner().name);
         let affected = {
             let mut state = self.state.labels.lock().expect("label state poisoned");
@@ -1078,7 +1106,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetTorrentLabelRequest>,
     ) -> Result<Response<SetTorrentLabelResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let id = request.id;
         let name = DomainLabel::normalize_name(&request.label);
@@ -1102,7 +1130,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetTorrentLimitsRequest>,
     ) -> Result<Response<SetTorrentLimitsResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let limits = (!request.clear).then_some(TorrentLimits {
             download_rate_limit: request.download_rate_limit,
@@ -1170,7 +1198,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<ScanAutoAddRequest>,
     ) -> Result<Response<ScanAutoAddResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let path = request.into_inner().path;
         let totals = if path.is_empty() {
             self.state.scan_now().await
@@ -1360,7 +1388,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetFilePrioritiesRequest>,
     ) -> Result<Response<SetFilePrioritiesResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let id = request.id;
         let priorities = request.priorities;
@@ -1408,7 +1436,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<CreateTorrentRequest>,
     ) -> Result<Response<CreateTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let path = request.path.trim().to_owned();
         if path.is_empty() {
@@ -1432,7 +1460,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<RecheckTorrentRequest>,
     ) -> Result<Response<RecheckTorrentResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let id = request.into_inner().id;
         self.with_engine(move |engine| engine.force_recheck(id))
             .await?;
@@ -1443,7 +1471,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetSequentialRequest>,
     ) -> Result<Response<SetSequentialResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let (id, on) = (request.id, request.on);
         let status = self
@@ -1462,7 +1490,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetSuperSeedingRequest>,
     ) -> Result<Response<SetSuperSeedingResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let (id, on) = (request.id, request.on);
         let status = self
@@ -1479,7 +1507,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<AddTrackerRequest>,
     ) -> Result<Response<AddTrackerResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let url = announce_url(&request.url)?;
         let id = request.id;
@@ -1492,7 +1520,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<RemoveTrackerRequest>,
     ) -> Result<Response<RemoveTrackerResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let url = announce_url(&request.url)?;
         let id = request.id;
@@ -1515,7 +1543,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetWebSeedsRequest>,
     ) -> Result<Response<SetWebSeedsResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let mut urls = Vec::with_capacity(request.urls.len());
         for raw in &request.urls {
@@ -1574,7 +1602,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<RefreshBlocklistRequest>,
     ) -> Result<Response<RefreshBlocklistResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let errors = self.state.refresh_blocklist().await;
         let status = self
             .state
@@ -1593,7 +1621,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<RenameTorrentFileRequest>,
     ) -> Result<Response<RenameTorrentFileResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let name = request.name.trim().to_owned();
         if name.is_empty() || name.contains('/') {
@@ -1719,7 +1747,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<ForceAnnounceRequest>,
     ) -> Result<Response<ForceAnnounceResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let id = request.into_inner().id;
         self.with_engine(move |engine| engine.force_announce(id))
             .await?;
@@ -1730,7 +1758,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        let actor = self.state.auth.check(request.metadata())?;
         let status = self.state.aggregate_status();
         let scheduler = self.state.scheduler_status();
         let blocklist = self
@@ -1791,6 +1819,8 @@ impl Ferrent for FerrentService {
                 .config
                 .resolved()
                 .is_ok_and(|config| config.network.random_port),
+            actor: actor.name,
+            role: actor.role.as_str().to_owned(),
         }))
     }
 
@@ -1941,7 +1971,7 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SendTestNotificationRequest>,
     ) -> Result<Response<SendTestNotificationResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        self.state.auth.check_write(request.metadata())?;
         let queued = self
             .state
             .send_test_notification()
@@ -1967,13 +1997,15 @@ impl Ferrent for FerrentService {
         &self,
         request: Request<SetConfigRequest>,
     ) -> Result<Response<SetConfigResponse>, Status> {
-        self.state.auth.check(request.metadata())?;
+        let actor = self.state.auth.check_write(request.metadata())?;
         let request = request.into_inner();
         let revision = self
             .state
             .config
             .apply_toml(&request.toml, request.revision)
             .map_err(config_status)?;
+        // The document may carry new `[[auth.user]]` entries.
+        self.state.set_users(self.state.config.file().auth.users());
         let resolved = self.state.config.resolved().map_err(config_status)?;
         let settings = EngineSettings {
             download_rate_limit: resolved.session.download_rate_limit,
@@ -2001,11 +2033,179 @@ impl Ferrent for FerrentService {
         })
         .await?;
         let _ = self.state.config_watch.send(revision);
+        self.state
+            .audit(&actor, "config", format!("revision {revision}"));
         Ok(Response::new(SetConfigResponse { revision }))
     }
 
-    type WatchStream = Pin<Box<dyn Stream<Item = Result<WatchResponse, Status>> + Send + 'static>>;
+    async fn authenticate(
+        &self,
+        request: Request<AuthenticateRequest>,
+    ) -> Result<Response<AuthenticateResponse>, Status> {
+        let request = request.into_inner();
+        let ttl = self.state.config.file().auth.session_ttl_secs;
+        let (token, actor) = self.state.auth.login(
+            request.name.trim(),
+            &request.password,
+            Duration::from_secs(ttl),
+        )?;
+        Ok(Response::new(AuthenticateResponse {
+            token,
+            name: actor.name,
+            role: actor.role.as_str().to_owned(),
+            ttl_secs: u32::try_from(ttl).unwrap_or(u32::MAX),
+        }))
+    }
 
+    async fn revoke_session(
+        &self,
+        request: Request<RevokeSessionRequest>,
+    ) -> Result<Response<RevokeSessionResponse>, Status> {
+        // Knowing the token is the credential; an expired session must be
+        // revocable too, so this call takes no bearer token.
+        self.state.auth.logout(&request.into_inner().token);
+        Ok(Response::new(RevokeSessionResponse {}))
+    }
+
+    async fn list_users(
+        &self,
+        request: Request<ListUsersRequest>,
+    ) -> Result<Response<ListUsersResponse>, Status> {
+        self.state.auth.require(request.metadata(), Role::Admin)?;
+        let users = self
+            .state
+            .auth
+            .users()
+            .into_iter()
+            .map(|user| UserInfo {
+                name: user.name,
+                role: user.role.as_str().to_owned(),
+                has_token: !user.token_sha256.is_empty(),
+                has_password: !user.password_hash.is_empty(),
+            })
+            .collect();
+        Ok(Response::new(ListUsersResponse { users }))
+    }
+
+    async fn create_user(
+        &self,
+        request: Request<CreateUserRequest>,
+    ) -> Result<Response<CreateUserResponse>, Status> {
+        let actor = self.state.auth.require(request.metadata(), Role::Admin)?;
+        let request = request.into_inner();
+        let role = request
+            .role
+            .parse::<Role>()
+            .map_err(Status::invalid_argument)?;
+        let token = self
+            .state
+            .change_user(
+                &actor,
+                crate::users::Change::Create {
+                    name: request.name.trim(),
+                    role,
+                    password: Some(request.password.as_str()),
+                },
+            )?
+            .unwrap_or_default();
+        Ok(Response::new(CreateUserResponse { token }))
+    }
+
+    async fn set_user_password(
+        &self,
+        request: Request<SetUserPasswordRequest>,
+    ) -> Result<Response<SetUserPasswordResponse>, Status> {
+        let actor = self.state.auth.require(request.metadata(), Role::Admin)?;
+        let request = request.into_inner();
+        self.state.change_user(
+            &actor,
+            crate::users::Change::Password {
+                name: request.name.trim(),
+                password: &request.password,
+            },
+        )?;
+        Ok(Response::new(SetUserPasswordResponse {}))
+    }
+
+    async fn set_user_role(
+        &self,
+        request: Request<SetUserRoleRequest>,
+    ) -> Result<Response<SetUserRoleResponse>, Status> {
+        let actor = self.state.auth.require(request.metadata(), Role::Admin)?;
+        let request = request.into_inner();
+        let role = request
+            .role
+            .parse::<Role>()
+            .map_err(Status::invalid_argument)?;
+        self.state.change_user(
+            &actor,
+            crate::users::Change::Role {
+                name: request.name.trim(),
+                role,
+            },
+        )?;
+        Ok(Response::new(SetUserRoleResponse {}))
+    }
+
+    async fn rotate_user_token(
+        &self,
+        request: Request<RotateUserTokenRequest>,
+    ) -> Result<Response<RotateUserTokenResponse>, Status> {
+        let actor = self.state.auth.require(request.metadata(), Role::Admin)?;
+        let token = self
+            .state
+            .change_user(
+                &actor,
+                crate::users::Change::Token {
+                    name: request.into_inner().name.trim(),
+                },
+            )?
+            .unwrap_or_default();
+        Ok(Response::new(RotateUserTokenResponse { token }))
+    }
+
+    async fn delete_user(
+        &self,
+        request: Request<DeleteUserRequest>,
+    ) -> Result<Response<DeleteUserResponse>, Status> {
+        let actor = self.state.auth.require(request.metadata(), Role::Admin)?;
+        self.state.change_user(
+            &actor,
+            crate::users::Change::Delete {
+                name: request.into_inner().name.trim(),
+            },
+        )?;
+        Ok(Response::new(DeleteUserResponse {}))
+    }
+
+    async fn list_audit(
+        &self,
+        request: Request<ListAuditRequest>,
+    ) -> Result<Response<ListAuditResponse>, Status> {
+        self.state
+            .auth
+            .require(request.metadata(), Role::Operator)?;
+        let limit = match request.into_inner().limit {
+            0 => 50,
+            limit => usize::try_from(limit).unwrap_or(50).min(500),
+        };
+        let entries = {
+            let store = self.state.store.lock().expect("store mutex poisoned");
+            crate::audit::list(&**store, limit)
+        }
+        .into_iter()
+        .map(|entry| AuditEntry {
+            at_unix: entry.at_unix,
+            actor: entry.actor,
+            role: entry.role,
+            action: entry.action,
+            target: entry.target,
+        })
+        .collect();
+        Ok(Response::new(ListAuditResponse { entries }))
+    }
+
+    type WatchStream = Pin<Box<dyn Stream<Item = Result<WatchResponse, Status>> + Send + 'static>>;
     async fn watch(
         &self,
         request: Request<WatchRequest>,
@@ -2523,11 +2723,129 @@ mod tests {
     }
 
     fn authorized<T>(message: T) -> Request<T> {
+        with_token(message, "token")
+    }
+
+    fn with_token<T>(message: T, token: &str) -> Request<T> {
         let mut request = Request::new(message);
+        request.metadata_mut().insert(
+            "authorization",
+            format!("Bearer {token}").parse().expect("metadata"),
+        );
         request
-            .metadata_mut()
-            .insert("authorization", "Bearer token".parse().expect("metadata"));
-        request
+    }
+
+    #[tokio::test]
+    async fn a_viewer_reads_but_cannot_write_and_users_round_trip() {
+        let (watch, _) = broadcast::channel(8);
+        let state = Arc::new(AppState::new(
+            Box::new(MockEngine::new()),
+            Arc::new(StateMirror::new()),
+            watch,
+            Box::new(MemoryStore::new()),
+            ConfigStore::default(),
+            TorrentControl::default(),
+            LabelState::default(),
+            "token",
+            PathBuf::from("."),
+        ));
+        let service = FerrentService::new(Arc::clone(&state));
+
+        let issued = service
+            .create_user(authorized(CreateUserRequest {
+                name: "phone".to_owned(),
+                role: "viewer".to_owned(),
+                password: "hunter2".to_owned(),
+            }))
+            .await
+            .expect("create")
+            .into_inner()
+            .token;
+        assert_eq!(state.auth.users()[0].name, "phone");
+
+        // Reads pass, writes and user management do not.
+        service
+            .get_status(with_token(GetStatusRequest {}, &issued))
+            .await
+            .expect("a viewer may read");
+        let denied = service
+            .pause_torrent(with_token(PauseTorrentRequest { id: 1 }, &issued))
+            .await
+            .expect_err("a viewer may not pause");
+        assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+        assert!(
+            service
+                .list_users(with_token(ListUsersRequest {}, &issued))
+                .await
+                .is_err()
+        );
+
+        let users = service
+            .list_users(authorized(ListUsersRequest {}))
+            .await
+            .expect("admin lists")
+            .into_inner()
+            .users;
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].role, "viewer");
+        assert!(users[0].has_token && users[0].has_password);
+
+        // Password login issues a session token with the same role.
+        let login = service
+            .authenticate(Request::new(AuthenticateRequest {
+                name: "phone".to_owned(),
+                password: "hunter2".to_owned(),
+            }))
+            .await
+            .expect("login")
+            .into_inner();
+        assert_eq!(login.role, "viewer");
+        service
+            .get_status(with_token(GetStatusRequest {}, &login.token))
+            .await
+            .expect("session works");
+        service
+            .revoke_session(Request::new(RevokeSessionRequest {
+                token: login.token.clone(),
+            }))
+            .await
+            .expect("revoke");
+        assert!(
+            service
+                .get_status(with_token(GetStatusRequest {}, &login.token))
+                .await
+                .is_err(),
+            "a revoked session is dead"
+        );
+
+        // The user changes land in the audit ring with the actor's name.
+        let audit = service
+            .list_audit(authorized(ListAuditRequest { limit: 10 }))
+            .await
+            .expect("audit")
+            .into_inner()
+            .entries;
+        assert!(
+            audit
+                .iter()
+                .any(|entry| entry.action == "user add" && entry.target == "phone"),
+            "{audit:?}"
+        );
+
+        service
+            .delete_user(authorized(DeleteUserRequest {
+                name: "phone".to_owned(),
+            }))
+            .await
+            .expect("delete");
+        assert!(state.auth.users().is_empty());
+        assert!(
+            service
+                .get_status(with_token(GetStatusRequest {}, &issued))
+                .await
+                .is_err(),
+            "the deleted user's token is dead"
+        );
     }
 
     #[tokio::test]

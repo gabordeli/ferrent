@@ -24,6 +24,8 @@ külön: [docs/platform-support.md](platform-support.md).
 |---|---|---|
 | Core/UI split, daemon mód | ✅ | `ferrentd` + gRPC/TLS, a kliens bármelyik gépről |
 | Távoli csatlakozás a daemonhoz | ✅ | TLS + token, tanúsítvány-pinning a GUI-ban |
+| Felhasználók és szerepek | ✅ | `[[auth.user]]`, viewer/operator/admin, argon2 jelszó, per-user token |
+| Audit (ki mit tett) | ✅ | 500 bejegyzéses gyűrű; `ferrent-cli audit`, `ListAudit`, GUI Felhasználók fül |
 | Web UI | ✅ | `ferrent-web`: REST + SSE + SPA (PWA-ként telepíthető) |
 | Console UI | ✅ | `ferrent-cli` (JSON kimenet, lapozás, minden RPC lefedve) |
 | GTK+ UI | ✅ | natív `iced` GUI (nem GTK, de desktop kliens) |
@@ -38,7 +40,7 @@ külön: [docs/platform-support.md](platform-support.md).
 | Private torrents | ✅ | csak tracker, DHT/LSD nélkül (libtorrent) |
 | Global és per-torrent sebességlimit | ✅ | globális config + torrentenkénti RPC + label override |
 | Configurable bandwidth scheduler | ✅ | `[scheduler]` (idősáv, pause-seeding, limitek) |
-| Password protection | ✅ | token + TLS (erősebb, mint a Deluge jelszava) |
+| Password protection | ✅ | token + TLS; felhasználónként argon2 jelszó a webes belépéshez, szerepkörökkel (erősebb, mint a Deluge jelszava) |
 | RSS (via Plugin) | ✅ | `[rss]` feed-watcher beépítve, regex szűrő + dedupe (M10-T4) |
 | Egyéb libtorrent feature-ök | 🟡 | a libtorrenté, nem exponált |
 

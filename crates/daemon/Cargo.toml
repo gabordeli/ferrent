@@ -65,11 +65,13 @@ assets = [
 
 [dependencies]
 arc-swap = "1"
+argon2 = "0.5"
 ferrent-engine = { path = "../engine" }
 ferrent-import = { path = "../import" }
 ferrent-platform = { path = "../platform" }
 ferrent-protocol = { path = "../protocol" }
 ferrent-telemetry = { path = "../telemetry" }
+getrandom = "0.3"
 rcgen = "0.14"
 redb = "2"
 regex = "1"
@@ -82,6 +84,7 @@ subtle = "2"
 tokio = { version = "1", features = ["macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["net", "sync"] }
 toml = "0.8"
+toml_edit = "0.22"
 tonic = { version = "0.14", features = ["tls-ring"] }
 chrono = "0.4.45"
 chrono-tz = "0.10.4"

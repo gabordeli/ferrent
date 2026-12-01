@@ -3,6 +3,8 @@
 /// Version reported over `GetStatus`, so a client can tell which build answers.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod audit;
+pub mod auth;
 pub mod autoadd;
 pub mod automation;
 pub mod blocklist;
@@ -24,3 +26,4 @@ pub mod rss_service;
 pub mod scheduler;
 pub mod state;
 pub mod store;
+pub mod users;

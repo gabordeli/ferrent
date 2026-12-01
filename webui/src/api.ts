@@ -217,18 +217,29 @@ export function getAuthInfo(): Promise<AuthInfo> {
     mode: "password",
     modes: ["password"],
     token_set: true,
-    username: "web",
+    // Named logins: the daemon checks the user and the password. An empty
+    // name falls back to the gateway's shared password.
+    username: "",
   });
 }
 
 export async function login(username: string, password: string): Promise<LoginResult> {
-  // The gateway has a single password; the username field is ignored.
-  await request<{ read_only: boolean; ttl: number }>("/api/login", {
+  const data = await request<{
+    name?: string;
+    role?: string;
+    read_only?: boolean;
+    ttl?: number;
+  }>("/api/login", {
     method: "POST",
-    body: JSON.stringify({ password: password || username }),
+    body: JSON.stringify({ username, password }),
   });
   setToken("cookie");
-  return { token: "cookie", username: "web", level: 1, expires: 0 };
+  return {
+    token: "cookie",
+    username: data.name || username,
+    level: 1,
+    expires: data.ttl ?? 0,
+  };
 }
 
 export async function logout(): Promise<{ ok: boolean; session: boolean }> {

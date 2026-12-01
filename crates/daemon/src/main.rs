@@ -94,6 +94,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         resolved,
         token,
     } = load_config()?;
+    let auth_users = resolved.auth.users();
     let data_dir = resolved.data_dir;
     let download_dir = resolved.download_dir;
     let bind = resolved.bind;
@@ -200,6 +201,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         token,
         data_dir.clone(),
     ));
+    // The token file's token is the built-in admin; configured users add
+    // their own identities and roles on top of it.
+    if !auth_users.is_empty() {
+        println!("auth_users={}", auth_users.len());
+        state.set_users(auth_users);
+    }
 
     // The table is seeded from the status captured right after each add, and a
     // torrent added with the paused flag reports "downloading" for a moment

@@ -23,11 +23,12 @@ pub enum Tab {
     Storage,
     Labels,
     Rss,
+    Users,
     Appearance,
 }
 
 impl Tab {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Connection,
         Self::Session,
         Self::AutoAdd,
@@ -37,6 +38,7 @@ impl Tab {
         Self::Storage,
         Self::Labels,
         Self::Rss,
+        Self::Users,
         Self::Appearance,
     ];
 
@@ -52,6 +54,7 @@ impl Tab {
             Self::Storage => crate::i18n::t("Storage"),
             Self::Labels => crate::i18n::t("Labels"),
             Self::Rss => "RSS",
+            Self::Users => crate::i18n::t("Users"),
             Self::Appearance => crate::i18n::t("Appearance"),
         }
     }
@@ -82,6 +85,9 @@ impl Tab {
             ),
             Self::Labels => crate::i18n::t("Definitions, limits and auto-assignment rules."),
             Self::Rss => crate::i18n::t("Feeds the daemon polls; add them like servers."),
+            Self::Users => crate::i18n::t(
+                "Roles for the token file's admin and the configured users; changes take effect at once.",
+            ),
             Self::Appearance => {
                 crate::i18n::t("Dark or light, with an accent colour; saved to gui.toml.")
             }
@@ -2576,6 +2582,81 @@ pub struct DiskRow {
 }
 
 /// Everything the settings modal shows.
+/// One configured user as the daemon reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserRow {
+    pub name: String,
+    pub role: String,
+    pub has_token: bool,
+    pub has_password: bool,
+}
+
+impl From<ferrent_protocol::v1::UserInfo> for UserRow {
+    fn from(info: ferrent_protocol::v1::UserInfo) -> Self {
+        Self {
+            name: info.name,
+            role: info.role,
+            has_token: info.has_token,
+            has_password: info.has_password,
+        }
+    }
+}
+
+/// The Users tab form field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserField {
+    Name,
+    Password,
+}
+
+/// The Users tab: a list and one form that acts on the typed name.
+#[derive(Debug, Clone)]
+pub struct UsersTab {
+    pub rows: Vec<UserRow>,
+    pub audit: Vec<crate::connection::AuditRow>,
+    /// Name the form actions apply to; clicking a row fills it.
+    pub name: String,
+    pub password: String,
+    /// "viewer", "operator" or "admin".
+    pub role: String,
+    /// The token of the last create/rotate, shown once.
+    pub issued: String,
+    pub message: String,
+    pub error: Option<String>,
+}
+
+impl Default for UsersTab {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            audit: Vec::new(),
+            name: String::new(),
+            password: String::new(),
+            // The same default as `ferrent-cli user add`.
+            role: "viewer".to_owned(),
+            issued: String::new(),
+            message: String::new(),
+            error: None,
+        }
+    }
+}
+
+impl UsersTab {
+    /// The role buttons, weakest first.
+    pub const ROLES: [&'static str; 3] = ["viewer", "operator", "admin"];
+
+    pub fn apply_rows(&mut self, rows: Vec<UserRow>) {
+        self.rows = rows;
+    }
+
+    /// The form is usable with a name; a password is only needed to add or
+    /// change one.
+    #[must_use]
+    pub fn has_name(&self) -> bool {
+        !self.name.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub tab: Tab,
@@ -2624,6 +2705,7 @@ pub struct Settings {
     pub rss_preview_for: Option<(String, String)>,
     pub rss_preview_error: Option<String>,
     pub rss_preview_loading: bool,
+    pub users: UsersTab,
 }
 
 impl Default for Settings {
@@ -2672,6 +2754,7 @@ impl Default for Settings {
             rss_preview_for: None,
             rss_preview_error: None,
             rss_preview_loading: false,
+            users: UsersTab::default(),
         }
     }
 }
@@ -2738,6 +2821,7 @@ impl Settings {
             Tab::Labels => self.label_dirty(),
             Tab::Connection | Tab::Session => self.dirty(),
             Tab::Rss => self.rss != self.rss_baseline,
+            Tab::Users => false,
             Tab::Appearance => false,
         }
     }

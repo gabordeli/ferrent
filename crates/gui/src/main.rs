@@ -23,7 +23,8 @@ use ferrent_gui::import;
 use ferrent_gui::instance;
 use ferrent_gui::settings::{
     self, ConfigField, DigestField, DiskRow, HookEvent, HookField, LabelField, RssField,
-    SchedulerLevel, Settings, StorageField, SuccessAction, Tab, WatchField, WebhookField,
+    SchedulerLevel, Settings, StorageField, SuccessAction, Tab, UserField, WatchField,
+    WebhookField,
 };
 use ferrent_gui::table::{
     self, Column, ContextMenu, MenuAction, ROW_HEIGHT, Table, TableMessage, VISIBLE_ROWS,
@@ -98,6 +99,16 @@ enum ConnectionState {
     Reconnecting,
     /// No client; the status bar must not show the last poll's numbers.
     Offline,
+}
+
+/// One Users tab button; the form's name decides the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UserAction {
+    Add,
+    Password,
+    Role,
+    Token,
+    Delete,
 }
 
 /// The main content area: the torrent table or the import page.
@@ -254,6 +265,7 @@ enum Message {
         labels: Result<Vec<settings::LabelRow>, String>,
         auto_add: Result<Vec<settings::AutoAddStatusRow>, String>,
         hooks: Result<connection::HookStatus, String>,
+        users: Result<Vec<settings::UserRow>, String>,
     },
     SettingsSaved {
         request: u64,
@@ -276,6 +288,17 @@ enum Message {
         result: Result<u32, String>,
     },
     LabelsLoaded(Result<Vec<settings::LabelRow>, String>),
+    UserPicked(String),
+    UserField(settings::UserField, String),
+    UserRole(String),
+    UserAdd,
+    UserSetPassword,
+    UserSetRole,
+    UserRotateToken,
+    UserDelete,
+    UsersLoaded(Result<Vec<settings::UserRow>, String>),
+    AuditLoaded(Result<Vec<connection::AuditRow>, String>),
+    UserActionDone(Result<Option<String>, String>),
     AutoAddSelected(usize),
     AutoAddAdd,
     AutoAddRemove,
@@ -1383,7 +1406,8 @@ impl App {
                 labels,
                 auto_add,
                 hooks,
-            } => self.settings_loaded(request, config, labels, auto_add, hooks),
+                users,
+            } => self.settings_loaded(request, config, labels, auto_add, hooks, users),
             Message::SettingsSaved {
                 request,
                 toml,
@@ -1413,6 +1437,54 @@ impl App {
             }
             Message::LabelDeleteConfirmed => self.delete_label(),
             Message::LabelDeleted { name, result } => self.label_deleted(name, result),
+            Message::UserPicked(name) => {
+                self.settings.users.name = name;
+                self.settings.users.error = None;
+                Task::none()
+            }
+            Message::UserField(field, value) => {
+                match field {
+                    UserField::Name => self.settings.users.name = value,
+                    UserField::Password => self.settings.users.password = value,
+                }
+                Task::none()
+            }
+            Message::UserRole(role) => {
+                self.settings.users.role = role;
+                Task::none()
+            }
+            Message::UserAdd => self.user_action(UserAction::Add),
+            Message::UserSetPassword => self.user_action(UserAction::Password),
+            Message::UserSetRole => self.user_action(UserAction::Role),
+            Message::UserRotateToken => self.user_action(UserAction::Token),
+            Message::UserDelete => self.user_action(UserAction::Delete),
+            Message::UsersLoaded(result) => {
+                match result {
+                    Ok(rows) => self.settings.users.apply_rows(rows),
+                    Err(error) => self.settings.users.error = Some(error),
+                }
+                Task::none()
+            }
+            Message::AuditLoaded(result) => {
+                if let Ok(rows) = result {
+                    self.settings.users.audit = rows;
+                }
+                Task::none()
+            }
+            Message::UserActionDone(result) => {
+                match result {
+                    Ok(token) => {
+                        self.settings.users.message = i18n::t("Saved").to_owned();
+                        self.settings.users.error = None;
+                        if let Some(token) = token {
+                            self.settings.users.issued = token;
+                        }
+                        self.settings.users.password.clear();
+                    }
+                    Err(error) => self.settings.users.error = Some(error),
+                }
+                self.reload_users()
+            }
             Message::LabelsLoaded(result) => self.labels_loaded(result),
             Message::AutoAddSelected(index) => {
                 if index < self.settings.autoadd.rows.len() {
@@ -3454,22 +3526,24 @@ impl App {
             async move {
                 // One round trip each, so the four calls run together; run
                 // sequentially the modal sat on its placeholders for seconds.
-                let (config, labels, auto_add, hooks) = tokio::join!(
+                let (config, labels, auto_add, hooks, users) = tokio::join!(
                     connection::config(&client),
                     connection::labels(&client),
                     connection::auto_add_status(&client),
                     connection::hook_status(&client, 30),
+                    connection::users(&client),
                 );
                 let labels = labels
                     .map(|entries| entries.into_iter().map(settings::LabelRow::from).collect());
-                (request, config, labels, auto_add, hooks)
+                (request, config, labels, auto_add, hooks, users)
             },
-            |(request, config, labels, auto_add, hooks)| Message::SettingsLoaded {
+            |(request, config, labels, auto_add, hooks, users)| Message::SettingsLoaded {
                 request,
                 config,
                 labels,
                 auto_add,
                 hooks,
+                users,
             },
         )
     }
@@ -3481,6 +3555,7 @@ impl App {
         labels: Result<Vec<settings::LabelRow>, String>,
         auto_add: Result<Vec<settings::AutoAddStatusRow>, String>,
         hooks: Result<connection::HookStatus, String>,
+        users: Result<Vec<settings::UserRow>, String>,
     ) -> Task<Message> {
         if request != self.settings_request {
             return Task::none();
@@ -3528,7 +3603,82 @@ impl App {
                 }
             }
         }
+        match users {
+            Ok(rows) => self.settings.users.apply_rows(rows),
+            Err(error) => {
+                // A viewer cannot list users; that is not a modal-wide error.
+                self.settings.users.error = Some(error);
+            }
+        }
+        if let Some(client) = self.client.clone() {
+            return Task::perform(
+                async move { connection::audit(&client, 20).await },
+                Message::AuditLoaded,
+            );
+        }
         Task::none()
+    }
+
+    /// Reloads the user list and the audit trail after an action.
+    fn reload_users(&mut self) -> Task<Message> {
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        let audit_client = client.clone();
+        Task::batch([
+            Task::perform(
+                async move { connection::users(&client).await },
+                Message::UsersLoaded,
+            ),
+            Task::perform(
+                async move { connection::audit(&audit_client, 20).await },
+                Message::AuditLoaded,
+            ),
+        ])
+    }
+
+    /// Runs one user action against the name in the form.
+    fn user_action(&mut self, action: UserAction) -> Task<Message> {
+        let Some(client) = self.client.clone() else {
+            self.settings.users.error = Some(i18n::t("Not connected").to_owned());
+            return Task::none();
+        };
+        let name = self.settings.users.name.trim().to_owned();
+        if name.is_empty() {
+            self.settings.users.error = Some(i18n::t("Name required").to_owned());
+            return Task::none();
+        }
+        let password = self.settings.users.password.clone();
+        let role = if self.settings.users.role.is_empty() {
+            "viewer".to_owned()
+        } else {
+            self.settings.users.role.clone()
+        };
+        self.settings.users.error = None;
+        Task::perform(
+            async move {
+                match action {
+                    UserAction::Add => connection::create_user(&client, &name, &role, &password)
+                        .await
+                        .map(Some),
+                    UserAction::Password => {
+                        connection::set_user_password(&client, &name, &password)
+                            .await
+                            .map(|()| None)
+                    }
+                    UserAction::Role => connection::set_user_role(&client, &name, &role)
+                        .await
+                        .map(|()| None),
+                    UserAction::Token => connection::rotate_user_token(&client, &name)
+                        .await
+                        .map(Some),
+                    UserAction::Delete => {
+                        connection::delete_user(&client, &name).await.map(|()| None)
+                    }
+                }
+            },
+            Message::UserActionDone,
+        )
     }
 
     fn load_disks(&mut self) -> Task<Message> {
@@ -3914,6 +4064,7 @@ impl App {
             Tab::Storage => self.settings_storage_view(),
             Tab::Labels => self.settings_labels_view(),
             Tab::Rss => self.settings_rss_view(),
+            Tab::Users => self.settings_users_view(),
             Tab::Appearance => self.settings_appearance_view(),
         };
         // These tabs are plain forms; without a scroll they overflow the
@@ -3958,7 +4109,7 @@ impl App {
             | Tab::Scheduler
             | Tab::Notifications
             | Tab::Storage => Message::SettingsSave,
-            Tab::Rss => Message::SettingsSave,
+            Tab::Rss | Tab::Users => Message::SettingsSave,
             Tab::Appearance => Message::SettingsSave,
         };
         let can_save = !settings.loading
@@ -3972,6 +4123,7 @@ impl App {
                 | Tab::Notifications
                 | Tab::Storage => true,
                 Tab::Rss => true,
+                Tab::Users => false,
                 Tab::Appearance => false,
             };
         let (reload_label, reload_message) = ("Reload", Message::SettingsReload);
@@ -4954,6 +5106,205 @@ impl App {
             .height(Length::Fill),
         ]
         .height(Length::Fill)
+        .into()
+    }
+
+    fn settings_users_view(&self) -> Element<'_, Message> {
+        let users = &self.settings.users;
+        let dim = theme::text_muted();
+
+        let mut list = column![].spacing(4);
+        if users.rows.is_empty() {
+            list = list.push(
+                text(i18n::t("No users beyond the token file's admin"))
+                    .size(11)
+                    .color(dim),
+            );
+        }
+        for user in &users.rows {
+            let active = users.name == user.name;
+            let mut marks = Vec::new();
+            if user.has_token {
+                marks.push(i18n::t("token"));
+            }
+            if user.has_password {
+                marks.push(i18n::t("password"));
+            }
+            list = list.push(
+                button(
+                    row![
+                        text(user.name.clone()).size(12),
+                        text(user.role.clone()).size(11).color(dim),
+                        horizontal_space(),
+                        text(marks.join(" · ")).size(10).color(dim),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                )
+                .on_press(Message::UserPicked(user.name.clone()))
+                .width(Length::Fill)
+                .padding([5, 8])
+                .style(move |_theme: &iced::Theme, _status| button::Style {
+                    background: Some(
+                        if active {
+                            theme::surface()
+                        } else {
+                            theme::bg_secondary()
+                        }
+                        .into(),
+                    ),
+                    text_color: if active {
+                        theme::text()
+                    } else {
+                        theme::text_secondary()
+                    },
+                    border: iced::Border {
+                        color: if active {
+                            theme::primary()
+                        } else {
+                            theme::bg_secondary()
+                        },
+                        width: 0.0,
+                        radius: 4.0.into(),
+                    },
+                    ..button::Style::default()
+                }),
+            );
+        }
+
+        let mut role_buttons: Vec<Element<Message>> =
+            vec![text(i18n::t("Role")).size(11).color(dim).into()];
+        role_buttons.extend(
+            settings::UsersTab::ROLES
+                .into_iter()
+                .map(|role| {
+                    let selected = users.role == role;
+                    let label = if selected {
+                        format!("● {role}")
+                    } else {
+                        role.to_owned()
+                    };
+                    button(text(label).size(11))
+                        .on_press(Message::UserRole(role.to_owned()))
+                        .padding([4, 8])
+                        .style(move |_theme: &iced::Theme, _status| button::Style {
+                            background: Some(
+                                if selected {
+                                    theme::primary()
+                                } else {
+                                    theme::bg_secondary()
+                                }
+                                .into(),
+                            ),
+                            text_color: if selected {
+                                theme::bg()
+                            } else {
+                                theme::text_secondary()
+                            },
+                            border: iced::Border {
+                                color: theme::border(),
+                                width: 1.0,
+                                radius: 4.0.into(),
+                            },
+                            ..button::Style::default()
+                        })
+                        .into()
+                })
+                .collect::<Vec<Element<Message>>>(),
+        );
+        let roles = WidgetRow::with_children(role_buttons)
+            .spacing(6)
+            .align_y(iced::Alignment::Center);
+
+        let form = column![
+            row![
+                text_input(i18n::t("Name"), &users.name)
+                    .on_input(|value| Message::UserField(UserField::Name, value))
+                    .width(Length::Fixed(170.0)),
+                text_input(i18n::t("Password"), &users.password)
+                    .on_input(|value| Message::UserField(UserField::Password, value))
+                    .secure(true)
+                    .width(Length::Fixed(170.0)),
+                roles,
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            row![
+                action_button(i18n::t("Add"), Message::UserAdd, users.has_name()),
+                action_button(
+                    i18n::t("Set password"),
+                    Message::UserSetPassword,
+                    users.has_name() && !users.password.is_empty()
+                ),
+                action_button(i18n::t("Set role"), Message::UserSetRole, users.has_name()),
+                action_button(
+                    i18n::t("New token"),
+                    Message::UserRotateToken,
+                    users.has_name()
+                ),
+                danger_button(i18n::t("Delete"), Message::UserDelete, users.has_name()),
+                horizontal_space(),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10);
+
+        let issued: Element<Message> = if users.issued.is_empty() {
+            text("").size(1).into()
+        } else {
+            row![
+                text(i18n::t("Token (shown once)")).size(11).color(dim),
+                text(users.issued.clone()).size(11),
+            ]
+            .spacing(8)
+            .into()
+        };
+        let status: Element<Message> = if let Some(error) = &users.error {
+            text(error.clone()).size(11).color(theme::error()).into()
+        } else {
+            text(users.message.clone())
+                .size(11)
+                .color(theme::text_secondary())
+                .into()
+        };
+
+        let mut audit = column![].spacing(2);
+        audit = audit.push(
+            text(i18n::t("Recent actions"))
+                .size(11)
+                .color(dim)
+                .font(theme::semibold()),
+        );
+        if users.audit.is_empty() {
+            audit = audit.push(text(i18n::t("nothing recorded yet")).size(10).color(dim));
+        }
+        for entry in users.audit.iter().take(6) {
+            audit = audit.push(
+                text(format!(
+                    "{}  {}  {}  {}",
+                    audit_time(entry.at_unix),
+                    entry.actor,
+                    entry.action,
+                    entry.target
+                ))
+                .size(10)
+                .color(theme::text_secondary()),
+            );
+        }
+
+        column![
+            list,
+            form,
+            issued,
+            status,
+            audit,
+            text(i18n::t(
+                "A viewer reads, an operator controls torrents, an admin changes the config and the users."
+            ))
+            .size(10)
+            .color(dim),
+        ]
+        .spacing(12)
         .into()
     }
 
@@ -7708,6 +8059,16 @@ impl App {
         }
     }
 
+    /// "as gabor (operator)": the daemon names the token's actor.
+    fn actor_line(&self) -> String {
+        match self.server_status.as_ref() {
+            Some(status) if !status.actor.is_empty() => {
+                i18n::t_fmt("as {} ({})", &[&status.actor, &status.role])
+            }
+            _ => String::new(),
+        }
+    }
+
     fn status_bar(&self) -> Element<'_, Message> {
         let (label, color) = state_style(self.state);
         let server = self
@@ -7728,6 +8089,7 @@ impl App {
                 }),
                 text(label).size(11).color(color),
                 text(server).size(11).color(theme::text_secondary()),
+                text(self.actor_line()).size(11).color(theme::text_muted()),
                 text(
                     self.notice
                         .as_ref()
@@ -9040,6 +9402,17 @@ fn format_size(bytes: u64) -> String {
 }
 
 /// A unix timestamp as a short age: `12 s`, `3 min`, `5 h`, `2 d`.
+/// HH:MM for one audit entry (local time).
+fn audit_time(at_unix: i64) -> String {
+    chrono::DateTime::from_timestamp(at_unix, 0)
+        .map(|utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 fn relative_epoch(epoch: u64) -> String {
     let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

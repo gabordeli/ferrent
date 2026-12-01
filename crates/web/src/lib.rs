@@ -12,10 +12,6 @@ pub mod push;
 pub mod sse;
 pub mod tls;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
@@ -23,10 +19,14 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use ferrent_protocol::client::AuthClient;
+use ferrent_protocol::v1::{AuthenticateRequest, RevokeSessionRequest};
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::sync::broadcast;
+use tonic::transport::Channel;
 
 pub use config::{DaemonConfig, PushConfig, TlsConfig, WebConfig};
 
@@ -37,8 +37,9 @@ pub struct AppState {
     pub limiter: auth::LoginLimiter,
     /// Coalesced deltas fanned out to every SSE client.
     pub hub: broadcast::Sender<String>,
-    /// The daemon client, once connected.
-    pub client: Mutex<Option<AuthClient>>,
+    /// The daemon channel, once connected. A client is built per session so
+    /// every request carries the logged-in user's token.
+    pub channel: Mutex<Option<Channel>>,
     /// Web Push, when the configuration enables it.
     pub push: Option<Arc<push::PushState>>,
     /// Whether the daemon connection is up (for `/health`).
@@ -67,7 +68,7 @@ impl AppState {
             sessions: auth::Sessions::new(config.session_ttl()),
             limiter: auth::LoginLimiter::new(config.login_per_minute),
             hub,
-            client: Mutex::new(None),
+            channel: Mutex::new(None),
             push,
             daemon_up: AtomicBool::new(false),
             secure: config.tls.is_some(),
@@ -76,8 +77,8 @@ impl AppState {
     }
 }
 
-/// Marker for an authenticated request.
-pub struct Session;
+/// The authenticated browser: which user, with which daemon token.
+pub struct Session(pub auth::Seat);
 
 impl FromRequestParts<Arc<AppState>> for Session {
     type Rejection = Response;
@@ -91,9 +92,9 @@ impl FromRequestParts<Arc<AppState>> for Session {
             .get(header::COOKIE)
             .and_then(|value| value.to_str().ok());
         let token = header.and_then(|header| auth::cookie(header, auth::COOKIE));
-        match token {
-            Some(token) if state.sessions.valid(token, Instant::now()) => Ok(Self),
-            _ => Err((
+        match token.and_then(|token| state.sessions.seat(token, Instant::now())) {
+            Some(seat) => Ok(Self(seat)),
+            None => Err((
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "error": "login required" })),
             )
@@ -170,6 +171,10 @@ pub fn router(state: Arc<AppState>) -> Router {
 
 #[derive(Debug, Deserialize)]
 struct LoginRequest {
+    /// Empty falls back to the gateway's own `web.password` (the token file's
+    /// admin), which keeps an existing single-password setup working.
+    #[serde(default)]
+    username: String,
     password: String,
 }
 
@@ -219,24 +224,108 @@ async fn login(
         )
             .into_response();
     }
-    if !auth::constant_time_eq(&request.password, &state.config.password) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "wrong password" })),
+    let name = request.username.trim();
+    let (seat, ttl_secs) = if name.is_empty() {
+        if !auth::constant_time_eq(&request.password, &state.config.password) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "wrong password" })),
+            )
+                .into_response();
+        }
+        (
+            auth::Seat {
+                daemon_token: state.config.daemon.token.clone(),
+                name: "admin".to_owned(),
+                role: "admin".to_owned(),
+            },
+            state.config.session_ttl_secs,
         )
-            .into_response();
-    }
-    let token = state.sessions.issue(now);
+    } else {
+        let Some(channel) = state
+            .channel
+            .lock()
+            .expect("daemon channel poisoned")
+            .clone()
+        else {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "the daemon is not connected" })),
+            )
+                .into_response();
+        };
+        // Password login runs in the daemon, so the role and the session
+        // token have one owner.
+        let mut client =
+            ferrent_protocol::client::with_token(channel, state.config.daemon.token.clone());
+        match client
+            .authenticate(AuthenticateRequest {
+                name: name.to_owned(),
+                password: request.password.clone(),
+            })
+            .await
+        {
+            Ok(response) => {
+                let response = response.into_inner();
+                (
+                    auth::Seat {
+                        daemon_token: response.token,
+                        name: response.name,
+                        role: response.role,
+                    },
+                    u64::from(response.ttl_secs),
+                )
+            }
+            Err(status) => {
+                // A gateway that predates named logins had one shared
+                // password; any user name plus that password still gets in.
+                if status.code() == tonic::Code::Unauthenticated
+                    && !state.config.password.is_empty()
+                    && auth::constant_time_eq(&request.password, &state.config.password)
+                {
+                    (
+                        auth::Seat {
+                            daemon_token: state.config.daemon.token.clone(),
+                            name: "admin".to_owned(),
+                            role: "admin".to_owned(),
+                        },
+                        state.config.session_ttl_secs,
+                    )
+                } else {
+                    let code = match status.code() {
+                        tonic::Code::Unauthenticated => StatusCode::UNAUTHORIZED,
+                        _ => StatusCode::BAD_GATEWAY,
+                    };
+                    return (code, Json(json!({ "error": status.message().to_owned() })))
+                        .into_response();
+                }
+            }
+        }
+    };
+    let ttl_secs = if ttl_secs == 0 {
+        state.config.session_ttl_secs
+    } else {
+        ttl_secs
+    };
+    let token =
+        state
+            .sessions
+            .issue_for(now, seat.clone(), std::time::Duration::from_secs(ttl_secs));
     let cookie = format!(
         "{}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
         auth::COOKIE,
-        state.config.session_ttl_secs,
+        ttl_secs,
         if state.secure { "; Secure" } else { "" }
     );
     (
         StatusCode::OK,
         [(header::SET_COOKIE, cookie)],
-        Json(json!({ "read_only": state.config.read_only, "ttl": state.config.session_ttl_secs })),
+        Json(json!({
+            "name": seat.name,
+            "role": seat.role,
+            "read_only": state.config.read_only || !seat.writable(),
+            "ttl": ttl_secs,
+        })),
     )
         .into_response()
 }
@@ -247,6 +336,26 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
         .and_then(|value| value.to_str().ok())
         .and_then(|header| auth::cookie(header, auth::COOKIE))
     {
+        if let Some(seat) = state.sessions.seat(token, Instant::now()) {
+            // Drop the daemon-side session too; a failure here only means it
+            // expires on its own.
+            let channel = state
+                .channel
+                .lock()
+                .expect("daemon channel poisoned")
+                .clone();
+            if let Some(channel) = channel {
+                let mut client = ferrent_protocol::client::with_token(
+                    channel,
+                    state.config.daemon.token.clone(),
+                );
+                let _ = client
+                    .revoke_session(RevokeSessionRequest {
+                        token: seat.daemon_token,
+                    })
+                    .await;
+            }
+        }
         state.sessions.revoke(token);
     }
     let cookie = format!(
@@ -257,9 +366,11 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
     (StatusCode::OK, [(header::SET_COOKIE, cookie)]).into_response()
 }
 
-async fn session(State(state): State<Arc<AppState>>, _session: Session) -> Response {
+async fn session(State(state): State<Arc<AppState>>, session: Session) -> Response {
     Json(json!({
-        "read_only": state.config.read_only,
+        "name": session.0.name,
+        "role": session.0.role,
+        "read_only": state.config.read_only || !session.0.writable(),
         "daemon": state.daemon_up.load(Ordering::Relaxed),
         "sessions": state.sessions.len(),
     }))

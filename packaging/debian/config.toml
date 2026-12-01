@@ -48,3 +48,17 @@ token_file = "/etc/ferrent/token"
 # enabled = true
 # listen = "127.0.0.1:9898"
 # token = ""
+
+# Users and roles. The token file's token is always an admin; the entries
+# below add identities with a role: viewer (read), operator (torrents) or
+# admin (config and users). `ferrent-cli user add <name> --role <role>` writes
+# the hash here and prints the token once; `user passwd` sets the argon2
+# password used by the web login.
+# [auth]
+# session_ttl_secs = 86400
+#
+# [[auth.user]]
+# name = "phone"
+# role = "viewer"
+# token_sha256 = "…"
+# password_hash = "$argon2id$…"

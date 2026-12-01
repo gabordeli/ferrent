@@ -519,6 +519,72 @@ async fn every_torrent_command_runs() {
 }
 
 #[tokio::test]
+async fn users_round_trip_and_a_viewer_cannot_write() {
+    let server = start_server().await;
+
+    let added = run_cli(
+        &server,
+        &[
+            "--json",
+            "user",
+            "add",
+            "phone",
+            "--role",
+            "viewer",
+            "--password",
+            "hunter2",
+        ],
+    )
+    .await;
+    assert!(added.status.success(), "add failed: {}", stderr(&added));
+    let body: Value = serde_json::from_slice(&added.stdout).expect("add JSON");
+    assert_eq!(body["role"].as_str(), Some("viewer"));
+    let viewer = body["token"].as_str().expect("issued token").to_owned();
+
+    let listed = run_cli(&server, &["--json", "user", "list"]).await;
+    assert!(listed.status.success(), "list failed: {}", stderr(&listed));
+    let users: Value = serde_json::from_slice(&listed.stdout).expect("users JSON");
+    assert_eq!(users["users"][0]["name"].as_str(), Some("phone"));
+    assert_eq!(users["users"][0]["has_password"].as_bool(), Some(true));
+
+    // The viewer reads but cannot pause.
+    let status = run_cli_with_token(&server, &viewer, &["--json", "status"]).await;
+    assert!(
+        status.status.success(),
+        "viewer status: {}",
+        stderr(&status)
+    );
+    let denied = run_cli_with_token(&server, &viewer, &["--json", "pause", "1"]).await;
+    assert_eq!(denied.status.code(), Some(4), "{}", stderr(&denied));
+    assert!(stderr(&denied).to_lowercase().contains("viewer"));
+
+    // The token rotates and the old one stops working.
+    let rotated = run_cli(&server, &["--json", "user", "token", "phone"]).await;
+    assert!(
+        rotated.status.success(),
+        "rotate failed: {}",
+        stderr(&rotated)
+    );
+    let fresh: Value = serde_json::from_slice(&rotated.stdout).expect("rotate JSON");
+    let fresh = fresh["token"].as_str().expect("rotated token").to_owned();
+    assert_ne!(fresh, viewer);
+    let stale = run_cli_with_token(&server, &viewer, &["--json", "status"]).await;
+    assert_eq!(stale.status.code(), Some(4));
+
+    let deleted = run_cli(&server, &["--json", "user", "delete", "phone"]).await;
+    assert!(
+        deleted.status.success(),
+        "delete failed: {}",
+        stderr(&deleted)
+    );
+    let after = run_cli(&server, &["--json", "user", "list"]).await;
+    let after: Value = serde_json::from_slice(&after.stdout).expect("users JSON");
+    assert_eq!(after["users"].as_array().map(Vec::len), Some(0));
+
+    server.shutdown();
+}
+
+#[tokio::test]
 async fn labels_round_trip_with_an_assignment() {
     let server = start_server().await;
     let created = run_cli(

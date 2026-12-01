@@ -400,6 +400,42 @@ A teljes TOML-t feltölti; `--revision N` nélkül a CLI lekéri a aktuális
 revíziót. Elavult revízióra a daemon `ABORTED`-del válaszol, a futó config
 nem változik.
 
+### `ferrent-cli user [list|add|passwd|role|token|delete]`
+
+```text
+$ ferrent-cli user list
+phone            viewer    token password
+laptop           operator  token
+
+$ ferrent-cli user add phone --role viewer --password '…'
+created phone (viewer)
+token: 9f2c…  (shown once; the config stores only its hash)
+
+$ ferrent-cli user token laptop
+token for laptop: 41ad…  (shown once; the previous token stopped working)
+```
+
+Felhasználók és szerepkörök. A `token_file` tokenje mindig `admin`, a
+`[[auth.user]]` bejegyzések ezen felül adnak identitást. Szerepek:
+`viewer` (olvas), `operator` (torrentek vezérlése), `admin` (config és
+felhasználók). A `token`/`add` a plaintext tokent **egyszer** írja ki, a
+config csak a SHA-256-ot tárolja; a `passwd` argon2 hash-t ír a webes
+belépéshez. `--json` mindegyiknél van.
+
+### `ferrent-cli audit [--limit N]`
+
+```text
+$ ferrent-cli audit
+add        gabor      operator   2024.1080p.mkv
+pause      gabor      operator   7
+user add   gabor      admin      phone
+```
+
+A naplózott módosító műveletek, a legújabb elöl (alap: 20, szerver-plafon
+500). A bejegyzés a **hitelesített** felet rögzíti: a token tulajdonosát
+és a szerepét. `--json`: `{"entries":[{"at_unix","actor","role","action",
+"target"}]}`.
+
 ### `ferrent-cli notify test` / `ferrent-cli notify status`
 
 ```text

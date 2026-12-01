@@ -102,6 +102,26 @@ service Ferrent {
   rpc ImportPreview(ImportPreviewRequest) returns (ImportPreviewResponse);
   // Adds the torrents from another client's state, paused by default.
   rpc ImportState(ImportStateRequest) returns (ImportStateResponse);
+
+  // Exchanges a user name and password for a session token. The one call
+  // that needs no bearer token.
+  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse);
+  // Drops a session token issued by Authenticate.
+  rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse);
+  // Lists the configured users and their roles (admin).
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  // Creates a user and issues its token; the token is in the response (admin).
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  // Sets a user's password for password login (admin).
+  rpc SetUserPassword(SetUserPasswordRequest) returns (SetUserPasswordResponse);
+  // Changes a user's role (admin).
+  rpc SetUserRole(SetUserRoleRequest) returns (SetUserRoleResponse);
+  // Issues a new token for a user; the old one stops working (admin).
+  rpc RotateUserToken(RotateUserTokenRequest) returns (RotateUserTokenResponse);
+  // Deletes a user (admin).
+  rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
+  // Recent mutating actions, newest first (operator).
+  rpc ListAudit(ListAuditRequest) returns (ListAuditResponse);
 }
 
 message GetNotificationStatusRequest {}
@@ -245,6 +265,10 @@ message GetStatusResponse {
   bool portmap_enabled = 28;
   // The config asks the OS for a fresh incoming port on every start.
   bool random_port = 29;
+  // Who this request authenticated as, and with which role ("viewer",
+  // "operator" or "admin"). The status bar shows it.
+  string actor = 30;
+  string role = 31;
 }
 
 // Request for the connection self-test.
@@ -1011,4 +1035,91 @@ message ImportStateResponse {
   repeated string warnings = 5;
   // Labels that did not exist before this run.
   uint32 labels_created = 6;
+}
+
+message AuthenticateRequest {
+  string name = 1;
+  string password = 2;
+}
+
+message AuthenticateResponse {
+  // Session token; send it as `authorization: Bearer <token>`.
+  string token = 1;
+  string name = 2;
+  // "viewer", "operator" or "admin".
+  string role = 3;
+  uint32 ttl_secs = 4;
+}
+
+message RevokeSessionRequest {
+  string token = 1;
+}
+message RevokeSessionResponse {}
+
+// One configured user. Neither the token nor the password is ever echoed.
+message UserInfo {
+  string name = 1;
+  string role = 2;
+  bool has_token = 3;
+  bool has_password = 4;
+}
+
+message ListUsersRequest {}
+message ListUsersResponse {
+  repeated UserInfo users = 1;
+}
+
+message CreateUserRequest {
+  string name = 1;
+  string role = 2;
+  // Optional password login; empty means token only.
+  string password = 3;
+}
+
+message CreateUserResponse {
+  // The issued bearer token; shown once, only its hash is stored.
+  string token = 1;
+}
+
+message SetUserPasswordRequest {
+  string name = 1;
+  string password = 2;
+}
+message SetUserPasswordResponse {}
+
+message SetUserRoleRequest {
+  string name = 1;
+  string role = 2;
+}
+message SetUserRoleResponse {}
+
+message RotateUserTokenRequest {
+  string name = 1;
+}
+
+message RotateUserTokenResponse {
+  string token = 1;
+}
+
+message DeleteUserRequest {
+  string name = 1;
+}
+message DeleteUserResponse {}
+
+// One recorded mutating action.
+message AuditEntry {
+  int64 at_unix = 1;
+  string actor = 2;
+  string role = 3;
+  string action = 4;
+  string target = 5;
+}
+
+message ListAuditRequest {
+  // Newest entries to return; 0 means the server default of 50.
+  uint32 limit = 1;
+}
+
+message ListAuditResponse {
+  repeated AuditEntry entries = 1;
 }

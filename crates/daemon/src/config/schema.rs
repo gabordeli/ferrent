@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::ConfigError;
+use crate::auth::{Role, User};
 use crate::autoadd::WatchDir;
 use crate::diskguard::Zone;
 use crate::hooks::HookSpec;
@@ -56,6 +57,8 @@ pub struct FileConfig {
     pub compat: CompatConfig,
     /// RSS feeds that add torrents on their own (M10-T4).
     pub rss: RssConfig,
+    /// Users, roles and password login.
+    pub auth: AuthConfig,
 }
 
 /// Interface binding (M8-T4).
@@ -625,6 +628,105 @@ impl Default for QueueConfig {
     }
 }
 
+/// Users and password login.
+///
+/// The token file's token stays an `admin`, so an install without an `[auth]`
+/// section behaves exactly like before. Users only add identities on top of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuthConfig {
+    /// Lifetime of a password-issued session, in seconds.
+    pub session_ttl_secs: u64,
+    /// Users beyond the token file's admin.
+    pub user: Vec<UserEntry>,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            session_ttl_secs: 86_400,
+            user: Vec::new(),
+        }
+    }
+}
+
+/// One `[[auth.user]]` entry.
+///
+/// The token and the password are stored hashed, so the config never carries a
+/// usable secret; the daemon hands the plaintext token out once, when it issues
+/// or rotates one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserEntry {
+    pub name: String,
+    pub role: Role,
+    /// Lower-case hex SHA-256 of the bearer token; empty means "no token".
+    #[serde(default)]
+    pub token_sha256: String,
+    /// argon2id PHC string; empty means "no password login".
+    #[serde(default)]
+    pub password_hash: String,
+}
+
+impl AuthConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.session_ttl_secs == 0 {
+            return Err("auth.session_ttl_secs must be positive".to_owned());
+        }
+        let mut seen = BTreeSet::new();
+        for (index, user) in self.user.iter().enumerate() {
+            let name = user.name.trim();
+            if name.is_empty() {
+                return Err(format!("auth.user[{index}]: name must not be empty"));
+            }
+            if name != user.name || name.chars().any(char::is_whitespace) {
+                return Err(format!(
+                    "auth.user[{index}]: name must not contain whitespace"
+                ));
+            }
+            if !seen.insert(name.to_owned()) {
+                return Err(format!("auth.user[{index}]: duplicate user {name:?}"));
+            }
+            if !user.token_sha256.is_empty()
+                && (user.token_sha256.len() != 64
+                    || !user
+                        .token_sha256
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+            {
+                return Err(format!(
+                    "auth.user[{index}]: token_sha256 must be 64 lower-case hex characters"
+                ));
+            }
+            if !user.password_hash.is_empty() && !user.password_hash.starts_with("$argon2") {
+                return Err(format!(
+                    "auth.user[{index}]: password_hash must be an argon2 PHC string"
+                ));
+            }
+            if user.token_sha256.is_empty() && user.password_hash.is_empty() {
+                return Err(format!(
+                    "auth.user[{index}]: {name} needs a token_sha256 or a password_hash"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The domain users the daemon authenticates.
+    #[must_use]
+    pub fn users(&self) -> Vec<User> {
+        self.user
+            .iter()
+            .map(|entry| User {
+                name: entry.name.clone(),
+                role: entry.role,
+                token_sha256: entry.token_sha256.clone(),
+                password_hash: entry.password_hash.clone(),
+            })
+            .collect()
+    }
+}
+
 impl FileConfig {
     /// Parses and validates a configuration document.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
@@ -649,6 +751,7 @@ impl FileConfig {
         if let Some(bind) = self.bind.as_deref() {
             validate_bind(bind)?;
         }
+        self.auth.validate().map_err(ConfigError::invalid)?;
         self.scheduler.validate().map_err(ConfigError::invalid)?;
         self.diskguard.validate().map_err(ConfigError::invalid)?;
         for (index, hook) in self.hook.iter().enumerate() {
@@ -717,6 +820,7 @@ impl FileConfig {
             metrics: self.metrics.clone(),
             compat: self.compat.clone(),
             rss: self.rss.clone(),
+            auth: self.auth.clone(),
             env_locked: locked,
         };
         resolved.validate()?;
@@ -743,6 +847,7 @@ pub struct ResolvedConfig {
     pub metrics: MetricsConfig,
     pub compat: CompatConfig,
     pub rss: RssConfig,
+    pub auth: AuthConfig,
     /// Keys whose value came from the environment and cannot be changed by
     /// `SetConfig` until the daemon restarts.
     pub env_locked: BTreeSet<String>,
@@ -779,6 +884,7 @@ impl ResolvedConfig {
             .validate()
             .map_err(ConfigError::invalid)?;
         self.rss.validate().map_err(ConfigError::invalid)?;
+        self.auth.validate().map_err(ConfigError::invalid)?;
         Ok(())
     }
 }
@@ -880,6 +986,48 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn auth_users_parse_with_their_role_and_hash() {
+        let token = crate::auth::hash_token("viewer-token");
+        let text = format!(
+            "[auth]\nsession_ttl_secs = 3600\n\n\
+             [[auth.user]]\nname = \"phone\"\nrole = \"viewer\"\ntoken_sha256 = \"{token}\"\n"
+        );
+        let config = FileConfig::parse(&text).expect("valid");
+        assert_eq!(config.auth.session_ttl_secs, 3600);
+        let users = config.auth.users();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].role, Role::Viewer);
+        assert_eq!(
+            crate::auth::hash_token("viewer-token"),
+            users[0].token_sha256
+        );
+    }
+
+    #[test]
+    fn an_auth_user_needs_a_token_or_a_password() {
+        let hex = "a".repeat(64);
+        for text in [
+            "[[auth.user]]\nname = \"phone\"\nrole = \"viewer\"\n".to_owned(),
+            "[[auth.user]]\nname = \"phone\"\nrole = \"viewer\"\ntoken_sha256 = \"not-hex\"\n"
+                .to_owned(),
+            "[[auth.user]]\nname = \"phone\"\nrole = \"root\"\n".to_owned(),
+            format!("[[auth.user]]\nname = \"a b\"\nrole = \"viewer\"\ntoken_sha256 = \"{hex}\"\n"),
+        ] {
+            assert!(FileConfig::parse(&text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_duplicate_auth_user_is_rejected() {
+        let token = crate::auth::hash_token("one");
+        let text = format!(
+            "[[auth.user]]\nname = \"phone\"\nrole = \"viewer\"\ntoken_sha256 = \"{token}\"\n\n\
+             [[auth.user]]\nname = \"phone\"\nrole = \"operator\"\ntoken_sha256 = \"{token}\"\n"
+        );
+        assert!(FileConfig::parse(&text).is_err());
     }
 
     #[test]

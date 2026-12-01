@@ -8,15 +8,25 @@ a daemon tokent. TLS-t a reverse proxy ad; a gateway loopbacken figyel.
 
 | Metódus | Útvonal | Törzs | Válasz |
 |---|---|---|---|
-| POST | `/api/login` | `{"password": "…"}` | `200 {"read_only":bool,"ttl":sec}` + `Set-Cookie: ferrent_session=…; HttpOnly; SameSite=Strict` |
+| POST | `/api/login` | `{"username": "…", "password": "…"}` | `200 {"name","role","read_only","ttl"}` + `Set-Cookie: ferrent_session=…; HttpOnly; SameSite=Strict` |
 | POST | `/api/logout` | – | `200` + kiléptető cookie |
-| GET | `/api/session` | – | `200 {"read_only":bool,"daemon":bool,"sessions":n}` |
+| GET | `/api/session` | – | `200 {"name","role","read_only","daemon","sessions"}` |
 | GET | `/health` | – | `200/503 {"status":"ok"\|"degraded","daemon":bool,"read_only":bool}` |
 
+- A **neves bejelentkezés** a daemonban fut (`Authenticate` RPC): a gateway
+  csak továbbadja a jelszót, és a daemon által kiadott session tokennel hívja
+  tovább a daemon RPC-ket. Így a naplózott felhasználó a daemonban is az,
+  aki cselekszik.
+- Üres `username` (vagy ismeretlen user a régi, egyszerű beállításnál) a
+  gateway saját `web.password`-jére esik vissza, `admin` szerepkörrel — a
+  korábbi egyjelszavas telepítés változatlanul működik.
 - **5 login kísérlet / perc / kliens** (`X-Forwarded-For` első értéke, különben
   a közvetlen cím); a hatodik `429`.
-- A session memóriában él, a gateway restartja kijelentkeztet.
-- `read_only = true` mellett minden mutáció `403`.
+- A session memóriában él, a gateway restartja kijelentkeztet. A cookie
+  élettartama a daemon session TTL-je (`ttl`), nem a gateway beállítása.
+- `read_only = true` mellett minden mutáció `403`. **`viewer` szerepkörnél
+  ugyanez**: olvas, de nem ír; az `admin` kell a config és a felhasználók
+  kezeléséhez (a daemon `PermissionDenied`-je 403-ként jön vissza).
 
 ## Torrentek
 

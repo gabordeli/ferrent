@@ -244,10 +244,15 @@ describe("session, labels and events", () => {
     expect(eventsUrl()).toBe("/api/events");
   });
 
-  it("logs in with the password only", async () => {
-    mockFetch({ read_only: false, ttl: 60 });
-    await login("web", "secret");
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ password: "secret" });
+  it("logs in with the user name and the password", async () => {
+    mockFetch({ name: "gabor", role: "operator", read_only: false, ttl: 60 });
+    const result = await login("gabor", "secret");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      username: "gabor",
+      password: "secret",
+    });
+    expect(result.username).toBe("gabor");
+    expect(result.expires).toBe(60);
   });
 });
 

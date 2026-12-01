@@ -10,11 +10,37 @@ use std::time::{Duration, Instant};
 /// Cookie name of the session.
 pub const COOKIE: &str = "ferrent_session";
 
+/// One logged-in browser.
+///
+/// The seat carries the daemon token the browser acts with, so the gateway
+/// talks to the daemon as that user and the daemon's audit sees the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub daemon_token: String,
+    pub name: String,
+    /// "viewer", "operator" or "admin".
+    pub role: String,
+}
+
+impl Seat {
+    /// Whether this seat may change torrents.
+    #[must_use]
+    pub fn writable(&self) -> bool {
+        self.role != "viewer"
+    }
+
+    /// Whether this seat may change the daemon config or the users.
+    #[must_use]
+    pub fn admin(&self) -> bool {
+        self.role == "admin"
+    }
+}
+
 /// Issue and validate session tokens.
 #[derive(Debug)]
 pub struct Sessions {
     ttl: Duration,
-    inner: Mutex<BTreeMap<String, Instant>>,
+    inner: Mutex<BTreeMap<String, (Seat, Instant)>>,
 }
 
 impl Sessions {
@@ -27,25 +53,36 @@ impl Sessions {
     }
 
     /// Creates a session token valid until `now + ttl`.
-    pub fn issue(&self, now: Instant) -> String {
+    pub fn issue(&self, now: Instant, seat: Seat) -> String {
+        self.issue_for(now, seat, self.ttl)
+    }
+
+    /// Like [`issue`](Self::issue), with an explicit lifetime (a daemon
+    /// session token expires on the daemon's clock, not the gateway's).
+    pub fn issue_for(&self, now: Instant, seat: Seat, ttl: Duration) -> String {
         let token = random_token();
         let mut inner = self.inner.lock().expect("session store poisoned");
-        inner.retain(|_, expires| *expires > now);
-        inner.insert(token.clone(), now + self.ttl);
+        inner.retain(|_, (_, expires)| *expires > now);
+        inner.insert(token.clone(), (seat, now + ttl));
         token
+    }
+
+    /// The seat behind a live token.
+    pub fn seat(&self, token: &str, now: Instant) -> Option<Seat> {
+        let mut inner = self.inner.lock().expect("session store poisoned");
+        match inner.get(token) {
+            Some((seat, expires)) if *expires > now => Some(seat.clone()),
+            Some(_) => {
+                inner.remove(token);
+                None
+            }
+            None => None,
+        }
     }
 
     /// Whether a token is live.
     pub fn valid(&self, token: &str, now: Instant) -> bool {
-        let mut inner = self.inner.lock().expect("session store poisoned");
-        match inner.get(token) {
-            Some(expires) if *expires > now => true,
-            Some(_) => {
-                inner.remove(token);
-                false
-            }
-            None => false,
-        }
+        self.seat(token, now).is_some()
     }
 
     /// Drops one session.
@@ -150,19 +187,40 @@ pub fn cookie<'a>(header: &'a str, name: &str) -> Option<&'a str> {
 mod tests {
     use super::*;
 
+    fn seat(role: &str) -> Seat {
+        Seat {
+            daemon_token: "daemon-token".to_owned(),
+            name: "gabor".to_owned(),
+            role: role.to_owned(),
+        }
+    }
+
     #[test]
     fn sessions_expire_and_revoke() {
         let sessions = Sessions::new(Duration::from_secs(10));
         let now = Instant::now();
-        let token = sessions.issue(now);
+        let token = sessions.issue(now, seat("operator"));
         assert_eq!(token.len(), 32);
         assert!(sessions.valid(&token, now + Duration::from_secs(9)));
+        assert_eq!(
+            sessions.seat(&token, now).map(|seat| seat.name),
+            Some("gabor".to_owned())
+        );
         assert!(!sessions.valid(&token, now + Duration::from_secs(11)));
         assert!(sessions.is_empty(), "an expired session is dropped");
 
-        let token = sessions.issue(now);
+        let token = sessions.issue(now, seat("admin"));
         sessions.revoke(&token);
         assert!(!sessions.valid(&token, now));
+    }
+
+    #[test]
+    fn a_viewer_seat_is_read_only() {
+        assert!(!seat("viewer").writable());
+        assert!(!seat("viewer").admin());
+        assert!(seat("operator").writable());
+        assert!(!seat("operator").admin());
+        assert!(seat("admin").admin());
     }
 
     #[test]

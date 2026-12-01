@@ -10,17 +10,19 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use ferrent_protocol::client::AuthClient;
 use ferrent_protocol::v1::{
     AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest,
-    DeleteLabelRequest, ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest,
-    GetDisksRequest, GetHookStatusRequest, GetNotificationStatusRequest, GetPieceMapRequest,
-    GetRssStatusRequest, GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest,
-    GetTorrentPeersRequest, GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest,
-    ImportStateRequest, ImportStateResponse, Label, ListLabelsRequest, ListTorrentsRequest,
-    MoveTorrentRequest, PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection,
-    RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
-    RemoveTrackerRequest, RenameTorrentFileRequest, ResumeTorrentRequest, ScanAutoAddRequest,
+    CreateUserRequest, DeleteLabelRequest, DeleteUserRequest, ForceAnnounceRequest,
+    GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest, GetHookStatusRequest,
+    GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest,
+    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentRequest,
+    GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest, ImportStateResponse, Label,
+    ListAuditRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest, MoveTorrentRequest,
+    PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest,
+    RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, ResumeTorrentRequest, RotateUserTokenRequest, ScanAutoAddRequest,
     SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest, SetWebSeedsRequest,
-    SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
+    SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest, SortField,
+    TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -352,6 +354,81 @@ enum Command {
     Notify {
         #[command(subcommand)]
         command: NotifyCommand,
+    },
+    /// Recent mutating actions, newest first.
+    Audit {
+        /// Number of entries to show (server default: 50).
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    /// Users and roles: list, add, password, role, token, delete.
+    User {
+        #[command(subcommand)]
+        command: Option<UserCommand>,
+    },
+}
+
+/// The roles a user can carry, weakest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum RoleArg {
+    /// Read the torrent list and status only.
+    Viewer,
+    /// Control torrents (add, pause, remove, settings of torrents).
+    Operator,
+    /// Everything: the daemon config and the users.
+    Admin,
+}
+
+impl RoleArg {
+    const fn as_str(self) -> &'static str {
+        match self {
+            RoleArg::Viewer => "viewer",
+            RoleArg::Operator => "operator",
+            RoleArg::Admin => "admin",
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum UserCommand {
+    /// List users with their roles.
+    List,
+    /// Create a user and print its token once.
+    Add {
+        /// Unique name without whitespace.
+        name: String,
+        /// viewer (read), operator (torrents) or admin (config and users).
+        #[arg(long, value_enum, default_value = "operator")]
+        role: RoleArg,
+        /// Password for the web login; omit for a token-only user.
+        #[arg(long)]
+        password: Option<String>,
+    },
+    /// Set a user's password for the web login.
+    Passwd {
+        /// User name.
+        name: String,
+        /// The new password.
+        #[arg(long)]
+        password: String,
+    },
+    /// Change a user's role.
+    Role {
+        /// User name.
+        name: String,
+        /// New role.
+        #[arg(value_enum)]
+        role: RoleArg,
+    },
+    /// Issue a new token; the old one stops working.
+    Token {
+        /// User name.
+        name: String,
+    },
+    /// Delete a user.
+    Delete {
+        /// User name.
+        name: String,
     },
 }
 
@@ -1871,6 +1948,147 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                         "pending {} dead {} channels {}",
                         response.pending, response.dead, response.channels
                     );
+                }
+            }
+        },
+        Command::Audit { limit } => {
+            let entries = client
+                .list_audit(ListAuditRequest { limit })
+                .await?
+                .into_inner()
+                .entries;
+            if json {
+                let entries: Vec<_> = entries
+                    .iter()
+                    .map(|entry| {
+                        json!({
+                            "at_unix": entry.at_unix,
+                            "actor": entry.actor,
+                            "role": entry.role,
+                            "action": entry.action,
+                            "target": entry.target,
+                        })
+                    })
+                    .collect();
+                output::print_json(&json!({ "entries": entries }));
+            } else if entries.is_empty() {
+                println!("no recorded actions");
+            } else {
+                for entry in &entries {
+                    println!(
+                        "{:<10} {:<10} {:<14} {}",
+                        entry.action, entry.actor, entry.role, entry.target
+                    );
+                }
+            }
+        }
+        Command::User { command } => match command.unwrap_or(UserCommand::List) {
+            UserCommand::List => {
+                let users = client
+                    .list_users(ListUsersRequest {})
+                    .await?
+                    .into_inner()
+                    .users;
+                if json {
+                    let users: Vec<_> = users
+                        .iter()
+                        .map(|user| {
+                            json!({
+                                "name": user.name,
+                                "role": user.role,
+                                "has_token": user.has_token,
+                                "has_password": user.has_password,
+                            })
+                        })
+                        .collect();
+                    output::print_json(&json!({ "users": users }));
+                } else if users.is_empty() {
+                    println!("no users beyond the token file's admin");
+                } else {
+                    for user in &users {
+                        println!(
+                            "{:<16} {:<9} {}{}",
+                            user.name,
+                            user.role,
+                            if user.has_token { "token" } else { "" },
+                            if user.has_password { " password" } else { "" }
+                        );
+                    }
+                }
+            }
+            UserCommand::Add {
+                name,
+                role,
+                password,
+            } => {
+                let token = client
+                    .create_user(CreateUserRequest {
+                        name: name.clone(),
+                        role: role.as_str().to_owned(),
+                        password: password.unwrap_or_default(),
+                    })
+                    .await?
+                    .into_inner()
+                    .token;
+                if json {
+                    output::print_json(&json!({
+                        "name": name,
+                        "role": role.as_str(),
+                        "token": token,
+                    }));
+                } else {
+                    println!("created {name} ({})", role.as_str());
+                    println!("token: {token}");
+                    println!("(shown once; the config stores only its hash)");
+                }
+            }
+            UserCommand::Passwd { name, password } => {
+                client
+                    .set_user_password(SetUserPasswordRequest {
+                        name: name.clone(),
+                        password,
+                    })
+                    .await?;
+                if json {
+                    output::print_json(&json!({ "name": name, "password_set": true }));
+                } else {
+                    println!("password set for {name}");
+                }
+            }
+            UserCommand::Role { name, role } => {
+                client
+                    .set_user_role(SetUserRoleRequest {
+                        name: name.clone(),
+                        role: role.as_str().to_owned(),
+                    })
+                    .await?;
+                if json {
+                    output::print_json(&json!({ "name": name, "role": role.as_str() }));
+                } else {
+                    println!("{name} is now {}", role.as_str());
+                }
+            }
+            UserCommand::Token { name } => {
+                let token = client
+                    .rotate_user_token(RotateUserTokenRequest { name: name.clone() })
+                    .await?
+                    .into_inner()
+                    .token;
+                if json {
+                    output::print_json(&json!({ "name": name, "token": token }));
+                } else {
+                    println!("token for {name}: {token}");
+                    println!("(shown once; the previous token stopped working)");
+                }
+            }
+            UserCommand::Delete { name } => {
+                client
+                    .delete_user(DeleteUserRequest { name: name.clone() })
+                    .await?;
+                if json {
+                    output::print_json(&json!({ "name": name, "deleted": true }));
+                } else {
+                    println!("deleted {name}");
                 }
             }
         },

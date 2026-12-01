@@ -80,25 +80,35 @@ fn grpc(status: tonic::Status) -> ApiError {
     ApiError::new(http_status(status.code()), status.message().to_owned())
 }
 
-fn client(state: &AppState) -> Result<AuthClient, ApiError> {
-    state
-        .client
+fn client(state: &AppState, session: &Session) -> Result<AuthClient, ApiError> {
+    let channel = state
+        .channel
         .lock()
-        .expect("daemon client poisoned")
+        .expect("daemon channel poisoned")
         .clone()
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the daemon is not connected",
             )
-        })
+        })?;
+    Ok(ferrent_protocol::client::with_token(
+        channel,
+        session.0.daemon_token.clone(),
+    ))
 }
 
-fn writable(state: &AppState) -> Result<(), ApiError> {
+fn writable(state: &AppState, session: &Session) -> Result<(), ApiError> {
     if state.config.read_only {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "the gateway runs in read-only mode",
+        ));
+    }
+    if !session.0.writable() {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            format!("the {} role is read-only", session.0.role),
         ));
     }
     Ok(())
@@ -111,9 +121,9 @@ fn torrent_value(torrent: &Torrent) -> Value {
 /// `GET /api/status`
 pub async fn status(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let status = client
         .get_status(GetStatusRequest {})
         .await
@@ -194,10 +204,10 @@ fn sort_field(name: &str) -> Result<i32, ApiError> {
 /// `GET /api/torrents`
 pub async fn list(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let limit = query.limit.unwrap_or(100).min(MAX_LIMIT);
     let response = client
         .list_torrents(ListTorrentsRequest {
@@ -224,10 +234,10 @@ pub async fn list(
 /// `GET /api/torrents/{id}`
 pub async fn detail(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .get_torrent(GetTorrentRequest { id })
         .await
@@ -242,10 +252,10 @@ pub async fn detail(
 /// `GET /api/torrents/{id}/files`
 pub async fn files(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .get_torrent_files(GetTorrentFilesRequest { id })
         .await
@@ -276,10 +286,10 @@ pub const PIECE_GRID_ROWS: u32 = 24;
 /// otherwise be a million cells in the browser.
 pub async fn pieces(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let map = client
         .get_piece_map(GetPieceMapRequest { id })
         .await
@@ -382,10 +392,10 @@ pub async fn release_info(_session: Session) -> Result<Response, ApiError> {
 /// `POST /api/import/preview`
 pub async fn import_preview(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Json(body): Json<ImportBody>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .import_preview(ImportPreviewRequest {
             source: body.source,
@@ -423,10 +433,10 @@ pub async fn import_preview(
 /// `POST /api/import/state`
 pub async fn import_state(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Json(body): Json<ImportBody>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .import_state(ImportStateRequest {
             source: body.source,
@@ -473,7 +483,7 @@ pub struct MoveBody {
 /// `POST /api/torrents/{id}/move`
 pub async fn move_torrent(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<MoveBody>,
 ) -> Result<Response, ApiError> {
@@ -487,7 +497,7 @@ pub async fn move_torrent(
             ));
         }
     };
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .move_torrent(MoveTorrentRequest {
             id,
@@ -503,10 +513,10 @@ pub async fn move_torrent(
 /// `POST /api/torrents/{id}/recheck`
 pub async fn recheck_torrent(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     client
         .recheck_torrent(RecheckTorrentRequest { id })
         .await
@@ -517,10 +527,10 @@ pub async fn recheck_torrent(
 /// `POST /api/torrents/{id}/reannounce`
 pub async fn reannounce_torrent(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     client
         .force_announce(ForceAnnounceRequest { id })
         .await
@@ -552,11 +562,11 @@ fn kib_to_bytes(value: i64) -> u64 {
 /// `PUT /api/torrents/{id}/limits`
 pub async fn set_torrent_limits(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<TorrentLimitsBody>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     client
         .set_torrent_limits(SetTorrentLimitsRequest {
             id,
@@ -586,11 +596,11 @@ pub struct RelocateBody {
 /// `POST /api/torrents/{id}/relocate`
 pub async fn relocate_torrent(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<RelocateBody>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .relocate_torrent(RelocateTorrentRequest {
             id,
@@ -633,10 +643,10 @@ pub struct AddBody {
 /// `POST /api/torrents`
 pub async fn add(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Json(body): Json<AddBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
+    writable(&state, &session)?;
     let metainfo = if body.metainfo.trim().is_empty() {
         Vec::new()
     } else {
@@ -647,7 +657,7 @@ pub async fn add(
     if metainfo.is_empty() && body.magnet.trim().is_empty() {
         return Err(ApiError::bad("either metainfo or magnet is required"));
     }
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .add_torrent(AddTorrentRequest {
             name: body.name,
@@ -685,11 +695,11 @@ pub async fn add(
 /// `POST /api/torrents/{id}/pause`
 pub async fn pause(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .pause_torrent(PauseTorrentRequest { id })
         .await
@@ -700,11 +710,11 @@ pub async fn pause(
 /// `POST /api/torrents/{id}/resume`
 pub async fn resume(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .resume_torrent(ResumeTorrentRequest { id })
         .await
@@ -722,12 +732,12 @@ pub struct RemoveQuery {
 /// `DELETE /api/torrents/{id}`
 pub async fn remove(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Query(query): Query<RemoveQuery>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .remove_torrent(RemoveTorrentRequest {
             id,
@@ -748,12 +758,12 @@ pub struct LabelBody {
 /// `PUT /api/torrents/{id}/label`
 pub async fn set_label(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<LabelBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .set_torrent_label(SetTorrentLabelRequest {
             id,
@@ -768,10 +778,10 @@ pub async fn set_label(
 /// `GET /api/torrents/{id}/peers`
 pub async fn peers(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .get_torrent_peers(GetTorrentPeersRequest { id })
         .await
@@ -823,10 +833,10 @@ async fn tracker_list(client: &mut AuthClient, id: u64) -> Result<Response, ApiE
 /// `GET /api/torrents/{id}/trackers`
 pub async fn trackers(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     tracker_list(&mut client, id).await
 }
 
@@ -839,12 +849,12 @@ pub struct TrackerBody {
 /// `POST /api/torrents/{id}/trackers`
 pub async fn add_tracker(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<TrackerBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .add_tracker(AddTrackerRequest { id, url: body.url })
         .await
@@ -861,12 +871,12 @@ pub struct TrackerQuery {
 /// `DELETE /api/torrents/{id}/trackers?url=...`
 pub async fn remove_tracker(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Query(query): Query<TrackerQuery>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .remove_tracker(RemoveTrackerRequest { id, url: query.url })
         .await
@@ -877,10 +887,10 @@ pub async fn remove_tracker(
 /// `GET /api/torrents/{id}/webseeds`
 pub async fn web_seeds(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let urls = client
         .get_web_seeds(GetWebSeedsRequest { id })
         .await
@@ -899,12 +909,12 @@ pub struct WebSeedsBody {
 /// `PUT /api/torrents/{id}/webseeds`
 pub async fn set_web_seeds(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<WebSeedsBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     let urls = client
         .set_web_seeds(SetWebSeedsRequest {
             id,
@@ -931,12 +941,12 @@ fn yes() -> bool {
 /// `POST /api/torrents/{id}/sequential`
 pub async fn set_sequential(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<ToggleBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .set_sequential(SetSequentialRequest { id, on: body.on })
         .await
@@ -947,12 +957,12 @@ pub async fn set_sequential(
 /// `POST /api/torrents/{id}/super-seeding`
 pub async fn set_super_seeding(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<ToggleBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     client
         .set_super_seeding(SetSuperSeedingRequest { id, on: body.on })
         .await
@@ -970,12 +980,12 @@ pub struct RenameBody {
 /// `POST /api/torrents/{id}/rename-file`
 pub async fn rename_file(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(id): Path<u64>,
     Json(body): Json<RenameBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     let files = client
         .rename_torrent_file(RenameTorrentFileRequest {
             id,
@@ -1003,9 +1013,9 @@ pub async fn rename_file(
 /// `GET /api/config`
 pub async fn config(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .get_config(GetConfigRequest {})
         .await
@@ -1030,11 +1040,11 @@ pub struct ConfigBody {
 /// `PUT /api/config`
 pub async fn set_config(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Json(body): Json<ConfigBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     let revision = match body.revision {
         Some(revision) => revision,
         None => {
@@ -1067,10 +1077,10 @@ pub struct BulkBody {
 /// `POST /api/torrents/bulk`
 pub async fn bulk(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Json(body): Json<BulkBody>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
+    writable(&state, &session)?;
     if body.ids.is_empty() {
         return Err(ApiError::bad("ids must not be empty"));
     }
@@ -1084,7 +1094,7 @@ pub async fn bulk(
             body.action
         )));
     }
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let mut ok = Vec::new();
     let mut failed = Vec::new();
     for id in body.ids {
@@ -1116,9 +1126,9 @@ pub async fn bulk(
 /// `GET /api/labels`
 pub async fn labels(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
 ) -> Result<Response, ApiError> {
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .list_labels(ListLabelsRequest {})
         .await
@@ -1154,10 +1164,10 @@ pub struct LabelCreate {
 /// `POST /api/labels`
 pub async fn create_label(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Json(body): Json<LabelCreate>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
+    writable(&state, &session)?;
     let name = body.name.trim().to_ascii_lowercase();
     if name.is_empty() {
         return Err(ApiError::bad("label name must not be empty"));
@@ -1170,7 +1180,7 @@ pub async fn create_label(
     } else {
         body.color.trim().to_owned()
     };
-    let mut client = client(&state)?;
+    let mut client = client(&state, &session)?;
     client
         .create_label(CreateLabelRequest {
             label: Some(Label {
@@ -1187,11 +1197,11 @@ pub async fn create_label(
 /// `DELETE /api/labels/{name}`
 pub async fn delete_label(
     State(state): State<Arc<AppState>>,
-    _session: Session,
+    session: Session,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
-    writable(&state)?;
-    let mut client = client(&state)?;
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
     let response = client
         .delete_label(DeleteLabelRequest { name: name.clone() })
         .await

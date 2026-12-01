@@ -19,6 +19,7 @@ use ferrent_daemon::rpc::{AppState, TlsMaterial, serve, spawn_mirror};
 use ferrent_daemon::state::StateMirror;
 use ferrent_daemon::store::MemoryStore;
 use ferrent_engine::{MockEngine, TorrentEngine};
+use ferrent_web::auth::Seat;
 use ferrent_web::{DaemonConfig, PushConfig, WebConfig, app};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -32,6 +33,14 @@ struct Daemon {
     dir: PathBuf,
     server: tokio::task::JoinHandle<()>,
     mirror: tokio::task::JoinHandle<()>,
+}
+
+fn seat() -> Seat {
+    Seat {
+        daemon_token: "secret".to_owned(),
+        name: "admin".to_owned(),
+        role: "admin".to_owned(),
+    }
 }
 
 async fn start_daemon() -> Daemon {
@@ -104,17 +113,16 @@ async fn start_web(daemon: &Daemon, read_only: bool) -> Web {
         ..WebConfig::default()
     };
     let (state, router) = app(config);
-    let client = ferrent_protocol::client::connect(
+    let channel = ferrent_protocol::client::channel(
         &format!("https://localhost:{}", daemon.addr.port()),
         &std::fs::read_to_string(&daemon.ca).expect("CA"),
-        "secret",
     )
     .await
-    .expect("daemon client");
-    *state.client.lock().expect("client") = Some(client);
+    .expect("daemon channel");
+    *state.channel.lock().expect("channel") = Some(channel);
     let cookie = format!(
         "ferrent_session={}",
-        state.sessions.issue(std::time::Instant::now())
+        state.sessions.issue(std::time::Instant::now(), seat())
     );
     Web {
         router,
@@ -124,10 +132,23 @@ async fn start_web(daemon: &Daemon, read_only: bool) -> Web {
 }
 
 async fn call(web: &Web, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::COOKIE, &web.cookie);
+    let (status, value, _) = send(web, Some(&web.cookie), method, uri, body).await;
+    (status, value)
+}
+
+/// Sends without a cookie and hands back the `Set-Cookie` value, so a test can
+/// follow the real login flow.
+async fn send(
+    web: &Web,
+    cookie: Option<&str>,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value, Option<String>) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
     let body = match body {
         Some(value) => {
             request = request.header(header::CONTENT_TYPE, "application/json");
@@ -142,6 +163,11 @@ async fn call(web: &Web, method: &str, uri: &str, body: Option<Value>) -> (Statu
         .await
         .expect("response");
     let status = response.status();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().to_owned());
     let bytes = response
         .into_body()
         .collect()
@@ -153,7 +179,7 @@ async fn call(web: &Web, method: &str, uri: &str, body: Option<Value>) -> (Statu
     } else {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
-    (status, value)
+    (status, value, cookie)
 }
 
 async fn wait_for_total(web: &Web, total: u64) {
@@ -165,6 +191,81 @@ async fn wait_for_total(web: &Web, total: u64) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("the mirror did not reach {total} torrents");
+}
+
+#[tokio::test]
+async fn a_named_login_carries_the_daemon_role() {
+    let daemon = start_daemon().await;
+    let web = start_web(&daemon, false).await;
+
+    let mut admin = ferrent_protocol::client::connect(
+        &format!("https://localhost:{}", daemon.addr.port()),
+        &std::fs::read_to_string(&daemon.ca).expect("CA"),
+        "secret",
+    )
+    .await
+    .expect("daemon client");
+    admin
+        .create_user(ferrent_protocol::v1::CreateUserRequest {
+            name: "phone".to_owned(),
+            role: "viewer".to_owned(),
+            password: "hunter2".to_owned(),
+        })
+        .await
+        .expect("create user");
+
+    let (status, body, cookie) = send(
+        &web,
+        None,
+        "POST",
+        "/api/login",
+        Some(json!({ "username": "phone", "password": "hunter2" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"].as_str(), Some("phone"));
+    assert_eq!(body["role"].as_str(), Some("viewer"));
+    assert_eq!(body["read_only"].as_bool(), Some(true));
+    let cookie = cookie.expect("session cookie");
+
+    // The role is enforced in the gateway and again in the daemon.
+    let (status, body) = call_cookie(
+        &web,
+        &cookie,
+        "POST",
+        "/api/torrents",
+        Some(json!({ "magnet": "magnet:?xt=urn:btih:aa" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"].as_str().expect("error").contains("viewer"));
+    let (status, _) = call_cookie(&web, &cookie, "GET", "/api/torrents", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = send(
+        &web,
+        None,
+        "POST",
+        "/api/login",
+        Some(json!({ "username": "phone", "password": "wrong" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+    let (status, body, _) = send(&web, Some(&cookie), "GET", "/api/session", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["role"].as_str(), Some("viewer"));
+}
+
+async fn call_cookie(
+    web: &Web,
+    cookie: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let (status, value, _) = send(web, Some(cookie), method, uri, body).await;
+    (status, value)
 }
 
 #[tokio::test]
@@ -311,7 +412,7 @@ fn web_from_config(config: WebConfig) -> Web {
     let (state, router) = app(config);
     let cookie = format!(
         "ferrent_session={}",
-        state.sessions.issue(std::time::Instant::now())
+        state.sessions.issue(std::time::Instant::now(), seat())
     );
     Web {
         router,

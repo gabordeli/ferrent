@@ -1,29 +1,42 @@
 # Biztonsági modell és audit
 
-Mérve 2026-11-21. A Ferrent **home-lab** daemon: egy felhasználó, egy gép,
-LAN-ról elérhető RPC. Nem többfelhasználós szolgáltatás, nincs
-szerepkör-alapú jogosultság.
+Mérve 2026-11-21, felhasználókezeléssel kiegészítve 2026-12-01. A Ferrent
+**home-lab** daemon: egy gép, LAN-ról elérhető RPC, de a token mellé
+szerepkörös felhasználók is adhatók.
 
 ## Vagyonek és határok
 
 | Elem | Ki éri el | Védelem |
 |---|---|---|
-| `ferrentd` gRPC (`50051/tcp`) | LAN | TLS + bearer token |
-| `ferrent-web` (`8443/tcp`) | LAN | TLS + ugyanaz a token |
+| `ferrentd` gRPC (`50051/tcp`) | LAN | TLS + bearer token (szerepkörrel) |
+| `ferrent-web` (`8443/tcp`) | LAN | TLS + session cookie, a daemonban hitelesítve |
 | `/metrics` (`9898/tcp`) | opcionálisan LAN | saját, opcionális Bearer |
 | qBittorrent-emuláció (`8090/tcp`) | helyi *arr | alapból **ki**, `127.0.0.1`-re köt, user/password |
 | `state.redb`, letöltött adat | helyi fájlrendszer | systemd `User=ferrent`, `data_dir` jogosultság |
 
-## Hitelesítés
+## Hitelesítés és szerepkörök
 
-- **Bearer token** minden RPC-n; az összehasonlítás
-  `subtle::ConstantTimeEq`-vel történik (`crates/daemon/src/rpc/mod.rs`).
+- **Bearer token** minden RPC-n; a token SHA-256 hash-e a keresőkulcs
+  (`crates/daemon/src/auth.rs`), a config csak a hash-t tárolja.
+- A `token_file` tokenje **mindig `admin`** — egy `[auth]` szekció nélküli
+  telepítés pontosan úgy viselkedik, mint korábban.
+- **Szerepek:** `viewer` (csak olvasó RPC-k), `operator` (minden torrent- és
+  címkemutáció), `admin` (`SetConfig`, felhasználókezelés). A besorolás a
+  handlerekben van: `auth.check` vs. `auth.check_write` vs.
+  `auth.require(.., Role::Admin)`.
+- **Felhasználók** a config `[[auth.user]]` bejegyzései: `name`, `role`,
+  `token_sha256` (64 hex) és/vagy `password_hash` (argon2id PHC). A plaintext
+  tokent a daemon **egyszer** adja ki (`ferrent-cli user add|token`).
+- **Jelszavas belépés** a daemonban fut (`Authenticate` RPC), session token
+  keletkezik (memória, TTL = `auth.session_ttl_secs`, alap 24 h). A web
+  gateway ezt a tokent használja tovább, tehát a naplózott user a daemonban
+  is az, aki cselekszik. Ismeretlen userre is lefut egy argon2 ellenőrzés
+  (dummy hash), hogy az időzítés ne árulja el a létezést.
+- **Rotáció:** `ferrent-cli user token <name>` új tokent ad, a régi azonnal
+  érvényét veszti; a `token_file` cseréje továbbra is daemon restartot kér.
 - A token a `token_file`-ból jön (csomagolva `/etc/ferrent/token`), vagy
   `FERRENT_TOKEN` env-ből; a fájlt a rendszerünk 640/600 módban tartja, a
   TLS kulcs **0600** (`rpc/tls.rs`, `web/tls.rs` — teszt is ellenőrzi).
-- **Rotáció:** a token induláskor olvasódik be, tehát a fájl cseréje +
-  daemon restart kell hozzá; a GUI-ban a szerverprofil tokenjét is át kell
-  írni.
 
 ## TLS
 
@@ -45,12 +58,17 @@ szerepkör-alapú jogosultság.
 
 ## Amit a kód csinál, és amit nem
 
-- **Van:** TLS minden RPC-n, token minden hívásn, state/quarantine integritás,
-  a letöltött metainfo mérete korlátozott (a protobuf mérethatárán), a
-  config-validáció a daemon indításakor.
-- **Nincs:** több token/szerepkör, mTLS, audit-napló a hívásokról, token
-  rotáció restart nélkül, rate limit az RPC-n, a trackerek HTTP-válaszának
-  mélységi ellenőrzése (csak a `.torrent` feldolgozás).
+- **Van:** TLS minden RPC-n, token minden hívásn, szerepkör (viewer /
+  operator / admin), per-user token és jelszó (hash-elve), perzisztens
+  audit-gyűrű (500 módosítás: ki, mit, mikor — `ferrent-cli audit`,
+  `ListAudit`), state/quarantine integritás, a letöltött metainfo mérete
+  korlátozott (a protobuf mérethatárán), config-validáció induláskor.
+- **Nincs:** mTLS, per-torrent/per-label jogosultság, korlátlan/append-only
+  audit (a gyűrű a legrégebbit eldobja), rate limit az RPC-n (a jelszavas
+  loginra a gateway 5/perc-et ad), a `token_file` újraolvasása restart nélkül,
+  a trackerek HTTP-válaszának mélységi ellenőrzése (csak a `.torrent`).
+  A GUI/CLI a tokent a saját profiljában **sima szövegben** tárolja
+  (`gui.toml` / `cli.toml`, 0600).
 
 ## Threat model (rövid)
 

@@ -6,17 +6,19 @@ use std::path::PathBuf;
 use ferrent_protocol::client::{AuthClient, connect as protocol_connect};
 use ferrent_protocol::tls::fingerprint_from_pem;
 use ferrent_protocol::v1::{
-    AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest, DeleteLabelRequest,
-    ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest,
-    GetHookStatusRequest, GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest,
-    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
-    GetTorrentTrackersRequest, GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest,
-    ImportStateResponse, ImportTorrentEntry, Label, LabelEntry, ListLabelsRequest,
-    ListTorrentsRequest, PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest,
-    RemoveTrackerRequest, RenameTorrentFileRequest, RssPreviewItem, ScanAutoAddRequest,
+    AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest, CreateUserRequest,
+    DeleteLabelRequest, DeleteUserRequest, ForceAnnounceRequest, GetAutoAddStatusRequest,
+    GetConfigRequest, GetDisksRequest, GetHookStatusRequest, GetNotificationStatusRequest,
+    GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest, GetStatusRequest,
+    GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest, GetWebSeedsRequest,
+    ImportPreviewRequest, ImportStateRequest, ImportStateResponse, ImportTorrentEntry, Label,
+    LabelEntry, ListAuditRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest,
+    PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, RotateUserTokenRequest, RssPreviewItem, ScanAutoAddRequest,
     SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetWebSeedsRequest, SortField,
-    TestListenPortRequest, Torrent, TorrentFile, TorrentPeer, TorrentTracker, UpdateLabelRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest,
+    SetWebSeedsRequest, SortField, TestListenPortRequest, Torrent, TorrentFile, TorrentPeer,
+    TorrentTracker, UpdateLabelRequest,
 };
 
 use crate::config::ServerProfile;
@@ -112,6 +114,10 @@ pub struct ServerStatus {
     pub portmap_error: String,
     /// Whether the config asked for UPnP/NAT-PMP at all.
     pub portmap_enabled: bool,
+    /// Who the daemon sees behind this token.
+    pub actor: String,
+    /// "viewer", "operator" or "admin".
+    pub role: String,
 }
 
 /// Result of the daemon's connection self-test.
@@ -196,6 +202,8 @@ pub async fn status(client: &AuthClient) -> Result<ServerStatus, String> {
         portmap_port: response.portmap_port,
         portmap_error: response.portmap_error,
         portmap_enabled: response.portmap_enabled,
+        actor: response.actor,
+        role: response.role,
     })
 }
 
@@ -574,6 +582,121 @@ pub async fn labels(client: &AuthClient) -> Result<Vec<LabelEntry>, String> {
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
         .into_inner();
     Ok(response.labels)
+}
+
+/// One recorded action, as the Users tab shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditRow {
+    pub at_unix: i64,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+}
+
+/// The most recent mutating actions.
+pub async fn audit(client: &AuthClient, limit: u32) -> Result<Vec<AuditRow>, String> {
+    let mut client = client.clone();
+    let response = client
+        .list_audit(ListAuditRequest { limit })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(response
+        .entries
+        .into_iter()
+        .map(|entry| AuditRow {
+            at_unix: entry.at_unix,
+            actor: entry.actor,
+            action: entry.action,
+            target: entry.target,
+        })
+        .collect())
+}
+
+/// The configured users and their roles.
+pub async fn users(client: &AuthClient) -> Result<Vec<crate::settings::UserRow>, String> {
+    let mut client = client.clone();
+    let response = client
+        .list_users(ListUsersRequest {})
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(response.users.into_iter().map(Into::into).collect())
+}
+
+/// Creates a user; the returned token is the only time it is visible.
+pub async fn create_user(
+    client: &AuthClient,
+    name: &str,
+    role: &str,
+    password: &str,
+) -> Result<String, String> {
+    let mut client = client.clone();
+    let response = client
+        .create_user(CreateUserRequest {
+            name: name.to_owned(),
+            role: role.to_owned(),
+            password: password.to_owned(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(response.token)
+}
+
+/// Sets a user's web-login password.
+pub async fn set_user_password(
+    client: &AuthClient,
+    name: &str,
+    password: &str,
+) -> Result<(), String> {
+    let mut client = client.clone();
+    client
+        .set_user_password(SetUserPasswordRequest {
+            name: name.to_owned(),
+            password: password.to_owned(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
+    Ok(())
+}
+
+/// Changes a user's role.
+pub async fn set_user_role(client: &AuthClient, name: &str, role: &str) -> Result<(), String> {
+    let mut client = client.clone();
+    client
+        .set_user_role(SetUserRoleRequest {
+            name: name.to_owned(),
+            role: role.to_owned(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
+    Ok(())
+}
+
+/// Issues a new token for a user; the previous one stops working.
+pub async fn rotate_user_token(client: &AuthClient, name: &str) -> Result<String, String> {
+    let mut client = client.clone();
+    let response = client
+        .rotate_user_token(RotateUserTokenRequest {
+            name: name.to_owned(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(response.token)
+}
+
+/// Deletes a user.
+pub async fn delete_user(client: &AuthClient, name: &str) -> Result<(), String> {
+    let mut client = client.clone();
+    client
+        .delete_user(DeleteUserRequest {
+            name: name.to_owned(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
+    Ok(())
 }
 
 /// Creates or updates one label definition.

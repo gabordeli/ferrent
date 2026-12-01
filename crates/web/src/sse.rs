@@ -121,23 +121,20 @@ pub fn spawn_watch(state: Arc<AppState>) {
                     continue;
                 }
             };
-            let client = match ferrent_protocol::client::connect(
-                &state.config.daemon.url,
-                &ca,
-                &state.config.daemon.token,
-            )
-            .await
-            {
-                Ok(client) => client,
-                Err(error) => {
-                    eprintln!("web: daemon connect failed: {error}");
-                    state.daemon_up.store(false, Ordering::Relaxed);
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            };
-            *state.client.lock().expect("daemon client poisoned") = Some(client.clone());
+            let channel =
+                match ferrent_protocol::client::channel(&state.config.daemon.url, &ca).await {
+                    Ok(channel) => channel,
+                    Err(error) => {
+                        eprintln!("web: daemon connect failed: {error}");
+                        state.daemon_up.store(false, Ordering::Relaxed);
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                };
+            *state.channel.lock().expect("daemon channel poisoned") = Some(channel.clone());
             state.daemon_up.store(true, Ordering::Relaxed);
+            let client =
+                ferrent_protocol::client::with_token(channel, state.config.daemon.token.clone());
             let mut stream = match client.clone().watch(WatchRequest {}).await {
                 Ok(response) => response.into_inner(),
                 Err(error) => {

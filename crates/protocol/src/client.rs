@@ -44,12 +44,25 @@ pub async fn connect(
     ca_pem: &str,
     token: &str,
 ) -> Result<AuthClient, Box<dyn std::error::Error + Send + Sync>> {
-    let channel = Channel::from_shared(uri.to_owned())?
+    Ok(with_token(channel(uri, ca_pem).await?, token))
+}
+
+/// Connects over TLS and hands back the multiplexed channel.
+///
+/// The gateway keeps one channel and builds a client per logged-in session,
+/// so every request carries that user's token instead of a shared one.
+pub async fn channel(
+    uri: &str,
+    ca_pem: &str,
+) -> Result<Channel, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(Channel::from_shared(uri.to_owned())?
         .tls_config(ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca_pem)))?
         .connect()
-        .await?;
-    Ok(FerrentClient::with_interceptor(
-        channel,
-        TokenInterceptor::new(token),
-    ))
+        .await?)
+}
+
+/// A client that sends `token` as the bearer on every request.
+#[must_use]
+pub fn with_token(channel: Channel, token: impl Into<String>) -> AuthClient {
+    FerrentClient::with_interceptor(channel, TokenInterceptor::new(token))
 }
