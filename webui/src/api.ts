@@ -238,10 +238,8 @@ export async function logout(): Promise<{ ok: boolean; session: boolean }> {
   return { ok: true, session: false };
 }
 
-/// Where the site publishes the current release (version, download page,
-/// portable build + its checksum). The web UI only shows the version.
-const RELEASE_URL = "https://ferrent-torrent.org/version.json";
-
+/// The published release, through the gateway (the site's version.json is
+/// served from another origin, without CORS).
 export interface PublishedRelease {
   version: string;
   download: string;
@@ -249,12 +247,9 @@ export interface PublishedRelease {
 
 export async function getPublishedRelease(): Promise<PublishedRelease | null> {
   try {
-    const response = await fetch(RELEASE_URL, { credentials: "omit" });
-    if (!response.ok) return null;
-    const data = (await response.json()) as {
-      version?: string;
-      download?: string;
-    };
+    const data = await request<{ version?: string; download?: string }>(
+      "/api/release",
+    );
     if (!data.version) return null;
     return {
       version: data.version,

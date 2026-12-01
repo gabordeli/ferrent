@@ -346,6 +346,39 @@ fn default_true() -> bool {
     true
 }
 
+/// Where the site publishes the current release.
+const RELEASE_URL: &str = "https://ferrent-torrent.org/version.json";
+
+/// `GET /api/release`
+///
+/// The web UI shows the same version chip as the desktop app. The site
+/// serves `version.json` straight from nginx, so the browser cannot read it
+/// cross-origin; the gateway fetches it instead.
+pub async fn release_info(_session: Session) -> Result<Response, ApiError> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let body = client
+        .get(RELEASE_URL)
+        .send()
+        .await
+        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, error.to_string()))?
+        .text()
+        .await
+        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let value: Value = serde_json::from_str(&body)
+        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(json!({
+        "version": value.get("version").cloned().unwrap_or(Value::Null),
+        "download": value
+            .get("download")
+            .cloned()
+            .unwrap_or_else(|| json!("https://ferrent-torrent.org/download/")),
+    }))
+    .into_response())
+}
+
 /// `POST /api/import/preview`
 pub async fn import_preview(
     State(state): State<Arc<AppState>>,

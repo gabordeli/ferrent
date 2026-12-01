@@ -17,6 +17,9 @@ path = "src/main.rs"
 
 [dependencies]
 axum = "0.8"
+# The SPA reads the published version through the gateway: the site serves
+# version.json from nginx, where the .htaccess CORS rule does not apply.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 axum-server = { version = "0.7", default-features = false, features = ["tls-rustls-no-provider"] }
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }

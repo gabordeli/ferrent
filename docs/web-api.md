@@ -30,6 +30,7 @@ a daemon tokent. TLS-t a reverse proxy ad; a gateway loopbacken figyel.
 | POST | `/api/torrents/{id}/reannounce` | `{"id","reannounced":true}` (`ForceAnnounce`) |
 | PUT | `/api/torrents/{id}/limits` | `{"max_download_speed","max_upload_speed"}` KiB/s-ban (Deluge-egység), `{"max_connections","max_upload_slots"}`; 0 = örököl |
 | POST | `/api/torrents/{id}/relocate` | `{"path":"/mnt/…"}` → `{"id","destination","moving"}` (`RelocateTorrent`, recheck-kel) |
+| GET | `/api/release` | `{"version","download"}` — a weboldal `version.json`-jából, a gatewayen át (a nginx a fájlt közvetlenül szolgálja ki, CORS nélkül) |
 | POST | `/api/import/preview` | `{"source","state_dir","config_dir","options"}` → `{"torrents","labels","warnings","present"}` (`ImportPreview`) |
 | POST | `/api/import/state` | `{"source","state_dir","config_dir","info_hashes","labels_only","paused"}` → `{"outcomes","added","skipped","failed","warnings","labels_created"}` (`ImportState`; az UI mindig `paused:true`) |
 | GET | `/api/torrents/{id}/pieces` | `{"num_pieces","piece_size","have","columns","rows","grid"}` — a `grid` 100×24, cellánként 0–4 (a darabtartomány negyedei); a gateway aggregál, hogy a böngésző ne kapjon darabonkénti bitet |
