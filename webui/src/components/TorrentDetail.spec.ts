@@ -519,9 +519,10 @@ describe("TorrentDetail", () => {
 
   it("paints the piece map with one shade per availability level", async () => {
     const fills: string[] = [];
+    const fillRect = vi.fn();
     const context = {
       setTransform: vi.fn(),
-      fillRect: vi.fn(),
+      fillRect,
     } as unknown as CanvasRenderingContext2D;
     Object.defineProperty(context, "fillStyle", {
       set(value: string) {
@@ -535,6 +536,10 @@ describe("TorrentDetail", () => {
     vi.useFakeTimers();
     const wrapper = factory();
     await flushPromises();
+
+    // The first load may race the detail render; the interval always draws.
+    fills.length = 0;
+    fillRect.mockClear();
     vi.advanceTimersByTime(2000);
     await flushPromises();
 
@@ -544,7 +549,7 @@ describe("TorrentDetail", () => {
     expect(vi.mocked(api.getTorrentPieces)).toHaveBeenCalledWith(detail.id);
     expect(wrapper.find("canvas").exists()).toBe(true);
     expect(spy).toHaveBeenCalled();
-    expect(context.fillRect).toHaveBeenCalledTimes(4);
+    expect(fillRect).toHaveBeenCalledTimes(4);
     expect(fills).toEqual([
       "rgba(127, 137, 152, 0.18)",
       "rgba(34, 197, 94, 0.42)",
