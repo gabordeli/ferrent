@@ -16,6 +16,7 @@ import {
   getPushConfig,
   getPushSubscriptions,
   getDaemonConfig,
+  getPublishedRelease,
   getSession,
   getToken,
   getTorrent,
@@ -354,6 +355,27 @@ describe("gateway compatibility shims", () => {
     });
     expect(calls.at(-1)?.url).toBe("/api/torrents/7/relocate");
     expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({ path: "/data" });
+  });
+
+  it("reports the daemon version and reads the published release", async () => {
+    mockFetch({
+      daemon_version: "1.1.0",
+      torrents: 1,
+      download_rate: 0,
+      upload_rate: 0,
+      free_space_bytes: 0,
+    });
+    const session = await getSession();
+    expect(session.version).toBe("1.1.0");
+
+    mockFetch({ version: "1.1.1", download: "https://example.test/d/" });
+    await expect(getPublishedRelease()).resolves.toEqual({
+      version: "1.1.1",
+      download: "https://example.test/d/",
+    });
+
+    mockFetch({}, 500);
+    await expect(getPublishedRelease()).resolves.toBeNull();
   });
 
   it("posts the import preview and commit bodies", async () => {

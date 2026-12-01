@@ -120,6 +120,7 @@ pub async fn status(
         .map_err(grpc)?
         .into_inner();
     Ok(Json(json!({
+        "daemon_version": status.daemon_version,
         "torrents": status.torrent_count,
         "download_rate": status.download_rate,
         "upload_rate": status.upload_rate,

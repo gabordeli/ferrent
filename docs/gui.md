@@ -87,11 +87,22 @@ porton), a legutóbbi mapping-hiba szövegét, vagy hogy a router még nem
 válaszolt. A `ferrent-cli net` ugyanezt `mapping:` sorként írja ki; a GUI a
 hibát pirossal, a sikeres mappinget zölddel jelzi.
 
-A státuszsávban **frissítés-jelzés** is megjelenik: a GUI csatlakozás után
-egyszer letölti a weboldal `version.json`-ját, és ha a közzétett verzió
-nagyobb a futó binárisénál, egy „… elérhető" gomb jelenik meg (kattintásra a
-letöltési oldalt nyitja `xdg-open`-nal). Telepíteni nem tud — az APT/AppImage
-marad az út.
+A státuszsávban **frissítés-jelzés** jelenik meg: a GUI a weboldal
+`version.json`-ját legfeljebb 6 óránként egyszer olvassa (a
+`~/.cache/ferrent/update.json` a gyorsítótár), és ha a közzétett verzió
+nagyobb a futóénál, a gomb a **jelenlegi és az elérhető** verziót mutatja.
+Kattintásra **telepít**, platformonként:
+
+- **AppImage**: letölti a képet, ellenőrzi a `version.json`-ban közzétett
+  SHA-256-ot, majd egy rename-nel lecseréli a futó fájlt (`$APPIMAGE`) —
+  hiba esetén a régi marad;
+- **.deb**: `pkexec apt-get install --only-upgrade ferrent ferrent-gui`
+  (polkit kér jelszót), utána újra kell indítani a GUI-t;
+- **egyéb** (pl. Windows/NSIS előnézet): a letöltési oldalt nyitja meg.
+
+Sikertelen ellenőrzés vagy letöltés nem érinti a daemont (a GUI kérdez, a
+daemon nem). A `FERRENT_UPDATE_URL` környezeti változó a teszteléshez
+más `version.json`-ra állítja a forrást.
 
 5. **Címkék importálása** — a forrás `label.conf`-jában deklarált **összes**
    címkét létrehozza a színével együtt, torrent hozzáadása nélkül (az import

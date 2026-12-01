@@ -37,6 +37,7 @@ vi.mock("./api", () => {
     login: vi.fn(),
     logout: vi.fn(),
     getSession: vi.fn(),
+    getPublishedRelease: vi.fn(),
     pauseSession: vi.fn(),
     resumeSession: vi.fn(),
     setSessionLimits: vi.fn(),
@@ -145,6 +146,7 @@ beforeEach(() => {
     write: true,
   });
   vi.mocked(api.getSession).mockResolvedValue(session);
+  vi.mocked(api.getPublishedRelease).mockResolvedValue(null);
   vi.mocked(api.pauseSession).mockResolvedValue({ paused: true });
   vi.mocked(api.resumeSession).mockResolvedValue({ paused: false });
   vi.mocked(api.setSessionLimits).mockResolvedValue({

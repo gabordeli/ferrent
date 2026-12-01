@@ -1619,6 +1619,16 @@ strong.up {
   padding-top: 12px;
 }
 
+.update-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.16);
+  color: #22c55e;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
 .import-sheet {
   max-height: 82vh;
   overflow: auto;

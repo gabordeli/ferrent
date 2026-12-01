@@ -40,6 +40,29 @@ const SEARCH_DEBOUNCE = 300;
 const authed = ref(false);
 const importOpen = ref(false);
 const session = ref<Session | null>(null);
+// The published release, when it is ahead of the daemon.
+const published = ref<api.PublishedRelease | null>(null);
+
+function isNewer(candidate: string, current: string): boolean {
+  const numbers = (version: string): number[] =>
+    version.split("-")[0].split(".").map((part) => Number(part) || 0);
+  const left = numbers(candidate);
+  const right = numbers(current);
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const a = left[index] ?? 0;
+    const b = right[index] ?? 0;
+    if (a !== b) return a > b;
+  }
+  return current.includes("-") && !candidate.includes("-");
+}
+
+const updateAvailable = computed(() => {
+  const release = published.value;
+  const version = session.value?.version ?? "";
+  return release && version && isNewer(release.version, version)
+    ? release
+    : null;
+});
 const authInfo = ref<AuthInfo | null>(null);
 const authModes = ref<AuthMode[]>(["token"]);
 const labels = ref<LabelInfo[]>([]);
@@ -184,11 +207,13 @@ async function bootstrap(): Promise<void> {
     return;
   }
   try {
-    const [sessionData, labelData, info] = await Promise.all([
+    const [releaseData, sessionData, labelData, info] = await Promise.all([
+      api.getPublishedRelease(),
       api.getSession(),
       api.getLabels(),
       api.getAuthInfo().catch(() => null),
     ]);
+    published.value = releaseData;
     session.value = sessionData;
     downHistory.value = [];
     upHistory.value = [];
@@ -774,6 +799,16 @@ onBeforeUnmount(() => {
           :title="sseTitle"
         />
       </div>
+      <a
+        v-if="updateAvailable"
+        class="update-chip"
+        :href="updateAvailable.download"
+        target="_blank"
+        rel="noopener"
+        :title="t('update.available', { version: updateAvailable.version, current: session?.version ?? '' })"
+      >
+        {{ t("update.short", { version: updateAvailable.version }) }}
+      </a>
       <button
         class="header-stats"
         type="button"

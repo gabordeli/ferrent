@@ -485,6 +485,15 @@
 
 # --- Incoming port (Settings → Connection, status bar badge) ---
 "{} is available" = "{} elérhető"
+"{} available (running {})" = "{} elérhető (fut: {})"
+"Install it now (AppImage in place, .deb through polkit)" = "Telepítés most (AppImage helyben, .deb polkiton át)"
+"Updating…" = "Frissítés…"
+"The update is running; the app stays usable" = "A frissítés fut; az app használható marad"
+"Updated — restart to use it" = "Kész — indítsd újra"
+"AppImage replaced: {}" = "AppImage lecserélve: {}"
+"Packages upgraded with apt" = "Csomagok frissítve (apt)"
+"Download page opened: {}" = "Letöltési oldal megnyitva: {}"
+"Update failed" = "Frissítés hiba"
 "Download the new version" = "Az új verzió letöltése"
 "Port mapping: unknown" = "Port mapping: ismeretlen"
 "Port mapping: off in the config (upnp / natpmp)" = "Port mapping: kikapcsolva a configban (upnp / natpmp)"

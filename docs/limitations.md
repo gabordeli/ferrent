@@ -19,9 +19,9 @@ hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.md).
 - A web UI a desktop GUI funkcionalitásának egy részét fedi le
   ([docs/web-api.md](web-api.md)): nincs Import oldal és torrentenkénti
   queue-move; a torrent options panel több jelölője még nem perzisztál.
-- Az in-app frissítés csak **jelzés**: a GUI a weboldal `version.json`-ját
-  nézi és badge-et mutat, de nem telepít (APT repó, AppImage és NSIS a
-  telepítési út).
+- Az in-app frissítés **jelzés + opcionális telepítés**: AppImage-nél
+  helyben cserél (sha256-tel), .deb-nél `pkexec`-kel futtat apt-ot; a
+  Windows/NSIS előnézetnél csak a letöltési oldalt nyitja.
 
 ## Viselkedés
 

@@ -229,8 +229,9 @@ enum Message {
     PiecesLoaded(u64, Result<connection::Pieces, String>),
     /// The website's published release, when the check succeeded.
     VersionChecked(Option<update::Release>),
-    /// Open the download page for the published release.
-    OpenUpdate,
+    /// Install the published release (AppImage in place, deb through polkit).
+    InstallUpdate,
+    UpdateInstalled(Result<update::Installed, String>),
     OpenServers,
     OpenSettings,
     OpenStorage,
@@ -537,6 +538,8 @@ struct App {
     port_test: Option<connection::PortTest>,
     /// The website's published release when it is newer than this binary.
     update: Option<update::Release>,
+    /// What the opt-in install is doing right now.
+    update_state: UpdateState,
     /// Download/upload pairs from the last five minutes, one per poll.
     rate_history: std::collections::VecDeque<(f32, f32)>,
     activity: ActivityLog,
@@ -652,6 +655,7 @@ impl Default for App {
             stats: None,
             port_test: None,
             update: None,
+            update_state: UpdateState::Idle,
             rate_history: std::collections::VecDeque::new(),
             activity: ActivityLog::new(),
             modifiers: Modifiers::empty(),
@@ -1159,18 +1163,24 @@ impl App {
                 self.update = release;
                 Task::none()
             }
-            Message::OpenUpdate => {
-                if let Some(release) = &self.update {
-                    let url = release.download.clone();
-                    std::thread::spawn(move || {
-                        let opener = if cfg!(target_os = "macos") {
-                            "open"
-                        } else {
-                            "xdg-open"
-                        };
-                        let _ = std::process::Command::new(opener).arg(url).spawn();
-                    });
+            Message::InstallUpdate => {
+                let Some(release) = self.update.clone() else {
+                    return Task::none();
+                };
+                if matches!(self.update_state, UpdateState::Installing) {
+                    return Task::none();
                 }
+                self.update_state = UpdateState::Installing;
+                Task::perform(
+                    async move { update::install(&release).await },
+                    Message::UpdateInstalled,
+                )
+            }
+            Message::UpdateInstalled(result) => {
+                self.update_state = match result {
+                    Ok(installed) => UpdateState::Done(installed),
+                    Err(error) => UpdateState::Failed(error),
+                };
                 Task::none()
             }
             Message::InstancePaths(paths) => {
@@ -7738,7 +7748,11 @@ impl App {
                 text(i18n::t_fmt("{} torrents", &[&total.to_string()]))
                     .size(11)
                     .color(theme::text_secondary()),
-                update_badge(self.update.as_ref()),
+                update_badge(
+                    self.update.as_ref(),
+                    &self.update_state,
+                    env!("CARGO_PKG_VERSION"),
+                ),
                 port_badge(self.server_status.as_ref()),
                 scheduler_icon(self.server_status.as_ref()),
             ]
@@ -7801,27 +7815,67 @@ fn port_test_line(test: Option<&connection::PortTest>) -> Element<'static, Messa
 }
 
 /// The status bar's incoming-port badge: colour is the reachability verdict.
+/// What the opt-in install is doing, shown in the badge.
+enum UpdateState {
+    Idle,
+    Installing,
+    Done(update::Installed),
+    Failed(String),
+}
+
 /// Shown only when the website publishes a newer release than this binary.
-fn update_badge(release: Option<&update::Release>) -> Element<'static, Message> {
-    let Some(release) = release else {
-        return iced::widget::Space::new(Length::Fixed(0.0), Length::Fixed(0.0)).into();
+/// Clicking it installs the update; the state follows the install.
+fn update_badge(
+    release: Option<&update::Release>,
+    state: &UpdateState,
+    current: &str,
+) -> Element<'static, Message> {
+    let (label, hint, color) = match state {
+        UpdateState::Installing => (
+            i18n::t("Updating…").to_owned(),
+            i18n::t("The update is running; the app stays usable").to_owned(),
+            theme::paused(),
+        ),
+        UpdateState::Done(installed) => (
+            i18n::t("Updated — restart to use it").to_owned(),
+            match installed.how {
+                "appimage" => i18n::t_fmt("AppImage replaced: {}", &[&installed.detail]),
+                "deb" => i18n::t("Packages upgraded with apt").to_owned(),
+                _ => i18n::t_fmt("Download page opened: {}", &[&installed.detail]),
+            },
+            theme::success(),
+        ),
+        UpdateState::Failed(error) => (
+            i18n::t("Update failed").to_owned(),
+            error.clone(),
+            theme::error(),
+        ),
+        UpdateState::Idle => {
+            let Some(release) = release else {
+                return iced::widget::Space::new(Length::Fixed(0.0), Length::Fixed(0.0)).into();
+            };
+            (
+                i18n::t_fmt("{} available (running {})", &[&release.version, current]),
+                i18n::t("Install it now (AppImage in place, .deb through polkit)").to_owned(),
+                theme::success(),
+            )
+        }
     };
-    button(
+    let clickable = matches!(state, UpdateState::Idle) && release.is_some();
+    let mut badge = button(
         tooltip(
-            text(i18n::t_fmt("{} is available", &[&release.version]))
-                .size(11)
-                .color(theme::success()),
-            text(i18n::t("Download the new version"))
-                .size(11)
-                .color(theme::text()),
+            text(label).size(11).color(color),
+            text(hint).size(11).color(theme::text()),
             iced::widget::tooltip::Position::Top,
         )
         .gap(6)
         .style(tooltip_style),
     )
-    .on_press(Message::OpenUpdate)
-    .padding([2, 8])
-    .into()
+    .padding([2, 8]);
+    if clickable {
+        badge = badge.on_press(Message::InstallUpdate);
+    }
+    badge.into()
 }
 
 /// The router's own answer: UPnP/NAT-PMP either opened the port or did not.

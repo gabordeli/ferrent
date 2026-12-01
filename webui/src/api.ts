@@ -238,8 +238,36 @@ export async function logout(): Promise<{ ok: boolean; session: boolean }> {
   return { ok: true, session: false };
 }
 
+/// Where the site publishes the current release (version, download page,
+/// portable build + its checksum). The web UI only shows the version.
+const RELEASE_URL = "https://ferrent-torrent.org/version.json";
+
+export interface PublishedRelease {
+  version: string;
+  download: string;
+}
+
+export async function getPublishedRelease(): Promise<PublishedRelease | null> {
+  try {
+    const response = await fetch(RELEASE_URL, { credentials: "omit" });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      version?: string;
+      download?: string;
+    };
+    if (!data.version) return null;
+    return {
+      version: data.version,
+      download: data.download ?? "https://ferrent-torrent.org/download/",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function getSession(): Promise<Session> {
   return request<{
+    daemon_version: string;
     torrents: number;
     download_rate: number;
     upload_rate: number;
@@ -252,7 +280,7 @@ export function getSession(): Promise<Session> {
     num_torrents: status.torrents,
     paused: false,
     free_space: status.free_space_bytes,
-    version: "ferrent",
+    version: status.daemon_version,
     download_location: "",
     max_download_speed: 0,
     max_upload_speed: 0,
