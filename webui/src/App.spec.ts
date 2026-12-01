@@ -6,6 +6,7 @@ import * as api from "./api";
 import { setLocale, t } from "./i18n";
 import type { Session } from "./types";
 import { detail, files, labels, torrent } from "./components/__fixtures__";
+import ImportSheet from "./components/ImportSheet.vue";
 import App from "./App.vue";
 
 vi.mock("./api", () => {
@@ -691,5 +692,65 @@ describe("App", () => {
 
     expect(wrapper.find("output.install-hint").exists()).toBe(false);
     expect(localStorage.getItem("ferrent.install.dismissed")).toBe("1");
+  });
+
+  it("links the published release when it is ahead of the daemon", async () => {
+    vi.mocked(api.getPublishedRelease).mockResolvedValue({
+      version: "2.10.0",
+      download: "https://ferrent-torrent.org/download/",
+    });
+    const wrapper = mountApp();
+    await flushPromises();
+
+    const chip = wrapper.get("a.update-chip");
+    expect(chip.text()).toBe("v2.10.0");
+    expect(chip.attributes("href")).toBe(
+      "https://ferrent-torrent.org/download/",
+    );
+    expect(chip.attributes("title")).toContain("2.10.0");
+  });
+
+  it("prefers a final release over a pre-release of the same version", async () => {
+    vi.mocked(api.getSession).mockResolvedValue({
+      ...session,
+      version: "2.2.0-rc1",
+    });
+    vi.mocked(api.getPublishedRelease).mockResolvedValue({
+      version: "2.2.0",
+      download: "https://ferrent-torrent.org/download/",
+    });
+    const wrapper = mountApp();
+    await flushPromises();
+
+    expect(wrapper.get("a.update-chip").text()).toBe("v2.2.0");
+  });
+
+  it("hides the update chip when the release is not newer", async () => {
+    vi.mocked(api.getPublishedRelease).mockResolvedValue({
+      version: "2.2",
+      download: "https://ferrent-torrent.org/download/",
+    });
+    const wrapper = mountApp();
+    await flushPromises();
+
+    expect(wrapper.find("a.update-chip").exists()).toBe(false);
+  });
+
+  it("refreshes the list and the labels after an import", async () => {
+    const wrapper = mountApp();
+    await flushPromises();
+    expect(api.listTorrents).toHaveBeenCalledTimes(1);
+    expect(api.getLabels).toHaveBeenCalledTimes(1);
+
+    await wrapper.get(`button[aria-label="${t("import.title")}"]`).trigger("click");
+    await nextTick();
+    wrapper
+      .findComponent(ImportSheet)
+      .vm.$emit("done", { added: 2, labels: 1 });
+    await flushPromises();
+
+    expect(api.listTorrents).toHaveBeenCalledTimes(2);
+    expect(api.getLabels).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain(t("import.added", { count: 2 }));
   });
 });

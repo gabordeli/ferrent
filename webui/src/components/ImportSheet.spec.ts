@@ -124,4 +124,18 @@ describe("ImportSheet", () => {
 
     expect(wrapper.get(".error-banner").text()).toContain("no such dir");
   });
+
+  it("shows a failed import", async () => {
+    vi.mocked(api.previewImport).mockResolvedValue(preview);
+    vi.mocked(api.runImport).mockRejectedValue(new Error("state dir is locked"));
+    const wrapper = factory();
+
+    await wrapper.findAll(".import-actions .action")[0].trigger("click");
+    await flushPromises();
+    await wrapper.findAll(".import-actions .action")[1].trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".error-banner").text()).toContain("state dir is locked");
+    expect(wrapper.emitted("done")).toBeUndefined();
+  });
 });

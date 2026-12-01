@@ -20,6 +20,8 @@
   --danger-bg: #3a1b1b;
   --danger-border: #6b2b2b;
   --danger-text: #ffb4b4;
+  --ok-bg: #16342a;
+  --ok-text: #7bd88f;
   --offline-bg: #3a2c12;
   --offline-text: #ffd18a;
   font-family:
@@ -1622,8 +1624,8 @@ strong.up {
 .update-chip {
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(34, 197, 94, 0.16);
-  color: #22c55e;
+  background: var(--ok-bg);
+  color: var(--ok-text);
   font-size: 11px;
   font-weight: 600;
   text-decoration: none;
@@ -2068,6 +2070,8 @@ button:disabled {
   --danger-bg: #fdeaea;
   --danger-border: #efb3ad;
   --danger-text: #a32217;
+  --ok-bg: #dcf6e5;
+  --ok-text: #176b3a;
   --offline-bg: #fff1cf;
   --offline-text: #7a5200;
 }

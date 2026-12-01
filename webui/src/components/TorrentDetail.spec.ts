@@ -27,6 +27,14 @@ vi.mock("../api", () => ({
   getTorrentOptions: vi.fn(),
   getTorrentPeers: vi.fn(async () => ({ peers: [] })),
   getTorrentTrackers: vi.fn(async () => ({ id: "7", trackers: detail.trackers })),
+  getTorrentPieces: vi.fn(async () => ({
+    num_pieces: 4,
+    piece_size: 256,
+    have: 2,
+    columns: 2,
+    rows: 2,
+    grid: [0, 1, 3, 4],
+  })),
   addTracker: vi.fn(async () => ({ id: "7", trackers: detail.trackers })),
   removeTracker: vi.fn(async () => ({ id: "7", trackers: detail.trackers })),
   getWebSeeds: vi.fn(async () => ({ id: "7", web_seeds: [] })),
@@ -507,5 +515,42 @@ describe("TorrentDetail", () => {
     expect(wrapper.text()).toContain("tracker.example/announce");
     expect(wrapper.get(".readonly-note").text()).toBe(t("auth.readonly"));
     expect(wrapper.text()).toContain(files[0].path);
+  });
+
+  it("paints the piece map with one shade per availability level", async () => {
+    const fills: string[] = [];
+    const context = {
+      setTransform: vi.fn(),
+      fillRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    Object.defineProperty(context, "fillStyle", {
+      set(value: string) {
+        fills.push(value);
+      },
+    });
+    const spy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(context);
+
+    vi.useFakeTimers();
+    const wrapper = factory();
+    await flushPromises();
+    vi.advanceTimersByTime(2000);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(
+      t("detail.piecesHave", { have: "2", total: "4" }),
+    );
+    expect(vi.mocked(api.getTorrentPieces)).toHaveBeenCalledWith(detail.id);
+    expect(wrapper.find("canvas").exists()).toBe(true);
+    expect(spy).toHaveBeenCalled();
+    expect(context.fillRect).toHaveBeenCalledTimes(4);
+    expect(fills).toEqual([
+      "rgba(127, 137, 152, 0.18)",
+      "rgba(34, 197, 94, 0.42)",
+      "rgba(34, 197, 94, 0.72)",
+      "#22c55e",
+    ]);
+    spy.mockRestore();
   });
 });
