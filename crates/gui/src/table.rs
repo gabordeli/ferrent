@@ -545,20 +545,10 @@ impl canvas::Program<TableMessage> for Table<'_> {
         let bar = self.hbar(bounds);
         match event {
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                let (dx, dy) = match delta {
-                    mouse::ScrollDelta::Lines { x, y } => (x * 40.0, y * ROW_HEIGHT * 3.0),
-                    mouse::ScrollDelta::Pixels { x, y } => (x, y),
-                };
-                if dx.abs() > 0.0 {
-                    // A horizontal wheel or trackpad swipe moves the columns.
-                    return (
-                        Status::Captured,
-                        Some(TableMessage::HScroll(self.hscroll + dx)),
-                    );
+                match wheel_message(delta, self.hscroll, cursor.position_in(bounds).is_some()) {
+                    Some(message) => (Status::Captured, Some(message)),
+                    None => (Status::Ignored, None),
                 }
-                // The list scrolls the other way round than the platform's
-                // default: a wheel-down moves the view down the list.
-                (Status::Captured, Some(TableMessage::Scroll(-dy)))
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let Some(point) = cursor.position_in(bounds) else {
@@ -1144,9 +1134,48 @@ pub fn format_rate(bytes: u64) -> String {
     }
 }
 
+/// The wheel only moves the list while the cursor is over the table: the
+/// canvas receives wheel events for the whole window, so a scroll over the
+/// sidebar used to move the list too.
+fn wheel_message(
+    delta: mouse::ScrollDelta,
+    hscroll: f32,
+    over_table: bool,
+) -> Option<TableMessage> {
+    if !over_table {
+        return None;
+    }
+    let (dx, dy) = match delta {
+        mouse::ScrollDelta::Lines { x, y } => (x * 40.0, y * ROW_HEIGHT * 3.0),
+        mouse::ScrollDelta::Pixels { x, y } => (x, y),
+    };
+    if dx.abs() > 0.0 {
+        // A horizontal wheel or trackpad swipe moves the columns.
+        return Some(TableMessage::HScroll(hscroll + dx));
+    }
+    // The list scrolls the other way round than the platform's default: a
+    // wheel-down moves the view down the list.
+    Some(TableMessage::Scroll(-dy))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wheel_over_the_sidebar_leaves_the_table_alone() {
+        let vertical = mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 };
+        assert!(wheel_message(vertical, 0.0, false).is_none());
+        assert!(matches!(
+            wheel_message(vertical, 0.0, true),
+            Some(TableMessage::Scroll(_))
+        ));
+        let horizontal = mouse::ScrollDelta::Lines { x: 1.0, y: 0.0 };
+        assert!(matches!(
+            wheel_message(horizontal, 0.0, true),
+            Some(TableMessage::HScroll(_))
+        ));
+    }
 
     #[test]
     fn virtualizes_only_the_visible_rows() {
