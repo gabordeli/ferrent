@@ -825,6 +825,34 @@ impl AutoAddForm {
     }
 }
 
+/// One entry of the RSS rule label picker; the empty name is the feed label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelChoice(pub String);
+
+impl std::fmt::Display for LabelChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            f.write_str(crate::i18n::t("(feed label)"))
+        } else {
+            f.write_str(&self.0)
+        }
+    }
+}
+
+/// One editable title rule of a feed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RssRuleRow {
+    pub filter: String,
+    pub label: String,
+}
+
+impl RssRuleRow {
+    /// The compiled regex, or the error for the rule editor.
+    pub fn compile(&self) -> Result<regex::Regex, String> {
+        regex::Regex::new(self.filter.trim()).map_err(|error| error.to_string())
+    }
+}
+
 /// One editable RSS feed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RssRow {
@@ -832,6 +860,8 @@ pub struct RssRow {
     pub label: String,
     pub save_path: String,
     pub filter: String,
+    pub rules: Vec<RssRuleRow>,
+    pub links_are_torrents: bool,
     pub enabled: bool,
 }
 
@@ -864,6 +894,50 @@ impl RssRow {
             RssField::SavePath => &self.save_path,
             RssField::Filter => &self.filter,
         }
+    }
+
+    /// Adds an empty rule and returns its index.
+    pub fn add_rule(&mut self) -> usize {
+        self.rules.push(RssRuleRow::default());
+        self.rules.len() - 1
+    }
+
+    /// Removes one rule.
+    pub fn remove_rule(&mut self, index: usize) {
+        if index < self.rules.len() {
+            self.rules.remove(index);
+        }
+    }
+
+    /// Moves a rule up (-1) or down (+1) in the evaluation order.
+    pub fn move_rule(&mut self, index: usize, delta: i32) {
+        let Some(target) = index
+            .checked_add_signed(delta as isize)
+            .filter(|target| *target < self.rules.len())
+        else {
+            return;
+        };
+        if index < self.rules.len() {
+            self.rules.swap(index, target);
+        }
+    }
+
+    /// A stable signature of what the preview depends on.
+    #[must_use]
+    pub fn preview_signature(&self) -> String {
+        let mut signature = format!(
+            "{}\u{1f}{}\u{1f}{}",
+            self.url.trim(),
+            self.filter.trim(),
+            self.links_are_torrents
+        );
+        for rule in &self.rules {
+            signature.push('\u{1f}');
+            signature.push_str(rule.filter.trim());
+            signature.push('\u{1e}');
+            signature.push_str(rule.label.trim());
+        }
+        signature
     }
 }
 
@@ -920,11 +994,36 @@ impl RssForm {
                         .unwrap_or_default()
                         .to_owned()
                 };
+                let mut rules = Vec::new();
+                if let Some(item) = feed.get("rule") {
+                    let Item::ArrayOfTables(array) = item else {
+                        return Err("rss.feed.rule must be an array of tables".to_owned());
+                    };
+                    for rule in array.iter() {
+                        rules.push(RssRuleRow {
+                            filter: rule
+                                .get("filter")
+                                .and_then(Item::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                            label: rule
+                                .get("label")
+                                .and_then(Item::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                        });
+                    }
+                }
                 rows.push(RssRow {
                     url: text("url"),
                     label: text("label"),
                     save_path: text("save_path"),
                     filter: text("filter"),
+                    rules,
+                    links_are_torrents: feed
+                        .get("links_are_torrents")
+                        .and_then(Item::as_bool)
+                        .unwrap_or(false),
                     enabled: feed.get("enabled").and_then(Item::as_bool).unwrap_or(true),
                 });
             }
@@ -971,6 +1070,24 @@ impl RssForm {
                     &[&(index + 1).to_string()],
                 ));
             }
+            for (rule_index, rule) in row.rules.iter().enumerate() {
+                if rule.filter.trim().is_empty() {
+                    return Err(crate::i18n::t_fmt(
+                        "RSS row {}: rule {} needs a regex",
+                        &[&(index + 1).to_string(), &(rule_index + 1).to_string()],
+                    ));
+                }
+                rule.compile().map_err(|error| {
+                    crate::i18n::t_fmt(
+                        "RSS row {}: rule {} is not a valid regex: {}",
+                        &[
+                            &(index + 1).to_string(),
+                            &(rule_index + 1).to_string(),
+                            &error,
+                        ],
+                    )
+                })?;
+            }
         }
         let poll = self.poll_secs.trim();
         if !poll.is_empty() && poll.parse::<u64>().map_or(true, |secs| secs < 60) {
@@ -1010,7 +1127,22 @@ impl RssForm {
                 if !row.filter.trim().is_empty() {
                     table["filter"] = value(row.filter.trim());
                 }
+                if row.links_are_torrents {
+                    table["links_are_torrents"] = value(true);
+                }
                 table["enabled"] = value(row.enabled);
+                if !row.rules.is_empty() {
+                    let mut rules = ArrayOfTables::new();
+                    for rule in &row.rules {
+                        let mut entry = Table::new();
+                        entry["filter"] = value(rule.filter.trim());
+                        if !rule.label.trim().is_empty() {
+                            entry["label"] = value(rule.label.trim());
+                        }
+                        rules.push(entry);
+                    }
+                    table["rule"] = Item::ArrayOfTables(rules);
+                }
                 array.push(table);
             }
             rss["feed"] = Item::ArrayOfTables(array);
@@ -2708,8 +2840,8 @@ pub struct Settings {
     pub rss_selected: Option<usize>,
     /// Last preview: the feed's item count and the classified items.
     pub rss_preview: Option<(u32, Vec<ferrent_protocol::v1::RssPreviewItem>)>,
-    /// The URL and filter that produced the preview above.
-    pub rss_preview_for: Option<(String, String)>,
+    /// Signature of the feed state that produced the preview above.
+    pub rss_preview_for: Option<String>,
     pub rss_preview_error: Option<String>,
     pub rss_preview_loading: bool,
     pub users: UsersTab,
@@ -3226,6 +3358,13 @@ mod tests {
         settings.rss.rows[0].label = "films".to_owned();
         settings.rss.add();
         settings.rss.rows[2].url = "https://example.org/c.xml".to_owned();
+        settings.rss.rows[0].links_are_torrents = true;
+        settings.rss.rows[0].add_rule();
+        settings.rss.rows[0].rules[0].filter = r"(?i)\[Film".to_owned();
+        settings.rss.rows[0].rules[0].label = "filmek".to_owned();
+        settings.rss.rows[0].add_rule();
+        settings.rss.rows[0].rules[1].filter = r"(?i)\[Sorozat".to_owned();
+        settings.rss.rows[0].rules[1].label = "sorozatok".to_owned();
         let rendered = settings.render().expect("render");
         assert!(rendered.contains("# keep this comment"), "{rendered}");
         assert!(rendered.contains("[[rss.feed]]"), "{rendered}");
@@ -3233,10 +3372,46 @@ mod tests {
             rendered.contains("url = \"https://example.org/c.xml\""),
             "{rendered}"
         );
+        assert!(rendered.contains("links_are_torrents = true"), "{rendered}");
+        assert!(rendered.contains("[[rss.feed.rule]]"), "{rendered}");
+        assert!(
+            rendered.contains(r"filter = '(?i)\[Film'")
+                || rendered.contains(r#"filter = "(?i)\[Film""#),
+            "{rendered}"
+        );
         assert_eq!(
             RssForm::from_toml(&rendered).expect("reparse"),
             settings.rss
         );
+
+        // Reordering changes the evaluation order and survives the rewrite.
+        settings.rss.rows[0].move_rule(0, 1);
+        assert_eq!(settings.rss.rows[0].rules[0].label, "sorozatok");
+        let rendered = settings.render().expect("render");
+        let reparsed = RssForm::from_toml(&rendered).expect("reparse");
+        assert_eq!(reparsed.rows[0].rules[0].label, "sorozatok");
+    }
+
+    #[test]
+    fn rss_rules_need_a_valid_regex() {
+        let mut form = RssForm {
+            enabled: true,
+            ..RssForm::default()
+        };
+        form.add();
+        form.rows[0].url = "https://example.org/feed.xml".to_owned();
+        assert!(form.validate().is_ok());
+
+        form.rows[0].add_rule();
+        form.rows[0].rules[0].filter = "(".to_owned();
+        let error = form.validate().expect_err("bad regex");
+        assert!(
+            error.contains("szabály") || error.contains("rule"),
+            "{error}"
+        );
+
+        form.rows[0].rules[0].filter = r"(?i)\[Film".to_owned();
+        assert!(form.validate().is_ok());
     }
 
     #[test]

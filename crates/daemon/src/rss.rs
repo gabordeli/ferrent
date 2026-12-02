@@ -145,6 +145,10 @@ pub fn fetch(
         .timeout_global(Some(
             timeout.clamp(Duration::from_secs(2), Duration::from_secs(60)),
         ))
+        // Trackers often publish several A records, some of them dead; a per
+        // address connect timeout keeps one dead address from eating the whole
+        // budget (ncore needed a retry before this).
+        .timeout_connect(Some(Duration::from_secs(5)))
         .http_status_as_error(false)
         .build()
         .into();

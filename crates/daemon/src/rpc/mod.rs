@@ -1787,9 +1787,24 @@ impl Ferrent for FerrentService {
     ) -> Result<Response<PreviewRssFeedResponse>, Status> {
         self.state.auth.check(request.metadata())?;
         let request = request.into_inner();
+        let feed = crate::config::RssFeedConfig {
+            url: request.url,
+            label: request.label,
+            filter: request.filter,
+            rule: request
+                .rule
+                .into_iter()
+                .map(|rule| crate::config::RssRuleConfig {
+                    filter: rule.filter,
+                    label: rule.label,
+                })
+                .collect(),
+            links_are_torrents: request.links_are_torrents,
+            ..crate::config::RssFeedConfig::default()
+        };
         let report = self
             .state
-            .rss_preview(&request.url, &request.filter)
+            .rss_preview(feed)
             .await
             .map_err(Status::invalid_argument)?;
         Ok(Response::new(PreviewRssFeedResponse {
@@ -1802,6 +1817,8 @@ impl Ferrent for FerrentService {
                     torrent_url: item.torrent_url,
                     matched: item.matched,
                     reason: item.reason,
+                    rule_index: item.rule_index,
+                    rule_label: item.rule_label,
                 })
                 .collect(),
         }))

@@ -10,7 +10,10 @@ if ! getent passwd ferrent >/dev/null; then
 fi
 
 install -d -m 0750 -o ferrent -g ferrent /var/lib/ferrent
-install -d -m 0755 /etc/ferrent
+# The daemon writes the config through a temp file in this directory, and the
+# unit keeps /etc read-only (ProtectSystem=strict), so the group needs write
+# access here. The file itself stays root:ferrent 0640.
+install -d -m 0775 -o root -g ferrent /etc/ferrent
 if [ -f /etc/ferrent/config.toml ]; then
     chown root:ferrent /etc/ferrent/config.toml
     chmod 0640 /etc/ferrent/config.toml

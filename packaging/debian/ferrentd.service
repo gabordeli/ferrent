@@ -24,6 +24,10 @@ StateDirectory=ferrent
 # stay writable — otherwise every download sits at 0 % with no visible error.
 # The `-` prefix tolerates a missing path; add your own root with a drop-in.
 ReadWritePaths=/var/lib/ferrent
+# Settings saves write the config atomically next to the file, so the daemon
+# needs write access to this one directory (the postinst gives the ferrent
+# group 0775 on it). Without it every save fails with EROFS.
+ReadWritePaths=-/etc/ferrent
 ReadWritePaths=-/mnt
 ReadWritePaths=-/media
 ReadWritePaths=-/srv

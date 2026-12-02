@@ -62,10 +62,14 @@ pub struct PreviewItem {
     pub title: String,
     /// The URL the watcher would download; empty when the item has none.
     pub torrent_url: String,
-    /// The item is a torrent and passes the title filter.
+    /// The item is a torrent and matches a rule (or the feed has no rules).
     pub matched: bool,
-    /// Empty when matched, otherwise `not a torrent` or `filter`.
+    /// Empty when matched, otherwise `not a torrent` or `no rule`.
     pub reason: String,
+    /// 1-based index of the winning rule; 0 when the feed has no rules.
+    pub rule_index: u32,
+    /// The label the winning rule (or the feed) assigns.
+    pub rule_label: String,
 }
 
 /// A preview fetch: every item, and whether the watcher would add it.
@@ -75,38 +79,52 @@ pub struct PreviewReport {
     pub items: Vec<PreviewItem>,
 }
 
-/// Classifies parsed items against the title filter.
+/// Classifies parsed items against a feed's rules.
 ///
-/// Mirrors `poll_feed`: a candidate needs a torrent/magnet URL first, then the
-/// filter runs on the title. Pure, so it is testable without a network.
+/// Mirrors `poll_feed`: a candidate needs a torrent/magnet URL first (unless
+/// the feed says every link is a download), then the ordered rules run on the
+/// title. The first match wins; no match skips the item. Pure, so it is
+/// testable without a network.
 #[must_use]
-pub fn classify(items: Vec<rss::Item>, filter: Option<&regex::Regex>) -> PreviewReport {
+pub fn classify(
+    items: Vec<rss::Item>,
+    feed: &crate::config::RssFeedConfig,
+    rules: &[(regex::Regex, String)],
+) -> PreviewReport {
     let total = u32::try_from(items.len()).unwrap_or(u32::MAX);
     let items = items
         .into_iter()
         .map(|item| {
             let torrent_url = item.torrent_url().trim().to_owned();
-            if !rss::looks_like_torrent(&torrent_url) {
-                PreviewItem {
+            let candidate = !torrent_url.is_empty()
+                && (feed.links_are_torrents || rss::looks_like_torrent(&torrent_url));
+            if !candidate {
+                return PreviewItem {
                     title: item.title,
                     torrent_url,
                     matched: false,
                     reason: "not a torrent".to_owned(),
-                }
-            } else if filter.is_some_and(|filter| !filter.is_match(&item.title)) {
-                PreviewItem {
-                    title: item.title,
-                    torrent_url,
-                    matched: false,
-                    reason: "filter".to_owned(),
-                }
-            } else {
-                PreviewItem {
+                    rule_index: 0,
+                    rule_label: String::new(),
+                };
+            }
+            match feed.rule_for(&item.title, rules) {
+                Some((rule_index, label)) => PreviewItem {
                     title: item.title,
                     torrent_url,
                     matched: true,
                     reason: String::new(),
-                }
+                    rule_index: u32::try_from(rule_index).unwrap_or(u32::MAX),
+                    rule_label: label.to_owned(),
+                },
+                None => PreviewItem {
+                    title: item.title,
+                    torrent_url,
+                    matched: false,
+                    reason: "no rule".to_owned(),
+                    rule_index: 0,
+                    rule_label: String::new(),
+                },
             }
         })
         .collect();
@@ -115,19 +133,18 @@ pub fn classify(items: Vec<rss::Item>, filter: Option<&regex::Regex>) -> Preview
 
 impl AppState {
     /// Fetches one feed and reports what the watcher would add from it.
-    pub async fn rss_preview(&self, url: &str, filter: &str) -> Result<PreviewReport, String> {
-        let url = url.trim().to_owned();
+    pub async fn rss_preview(
+        &self,
+        feed: crate::config::RssFeedConfig,
+    ) -> Result<PreviewReport, String> {
+        let url = feed.url.trim().to_owned();
         if url.is_empty() {
             return Err("feed URL is empty".to_owned());
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return Err("feed URL must start with http:// or https://".to_owned());
         }
-        let regex = if filter.trim().is_empty() {
-            None
-        } else {
-            Some(regex::Regex::new(filter.trim()).map_err(|error| format!("filter: {error}"))?)
-        };
+        let rules = feed.rules()?;
         let target = url.clone();
         let fetched = tokio::task::spawn_blocking(move || {
             rss::fetch(&target, None, None, Duration::from_secs(20))
@@ -136,7 +153,7 @@ impl AppState {
         .map_err(|error| error.to_string())?
         .map_err(|error| format!("fetch: {error}"))?;
         let items = rss::parse(&fetched.body)?;
-        Ok(classify(items, regex.as_ref()))
+        Ok(classify(items, &feed, &rules))
     }
 }
 
@@ -267,22 +284,18 @@ impl AppState {
             return Ok(());
         }
         let items = rss::parse(&fetched.body)?;
-        let filter = if feed.filter.trim().is_empty() {
-            None
-        } else {
-            Some(regex::Regex::new(feed.filter.trim()).map_err(|error| error.to_string())?)
-        };
+        let rules = feed.rules()?;
 
         for item in items {
             let torrent_url = item.torrent_url().trim().to_owned();
-            if !rss::looks_like_torrent(&torrent_url) {
+            if torrent_url.is_empty()
+                || !(feed.links_are_torrents || rss::looks_like_torrent(&torrent_url))
+            {
                 continue;
             }
-            if let Some(filter) = &filter {
-                if !filter.is_match(&item.title) {
-                    continue;
-                }
-            }
+            let Some((_, label)) = feed.rule_for(&item.title, &rules) else {
+                continue;
+            };
             let key = seen_key(&url, &item.key());
             {
                 let store = self.store.lock().map_err(|_| "store poisoned".to_owned())?;
@@ -290,7 +303,10 @@ impl AppState {
                     continue;
                 }
             }
-            match self.add_rss_item(feed, config, &item, &torrent_url).await {
+            match self
+                .add_rss_item(feed, config, &item, &torrent_url, label)
+                .await
+            {
                 Ok(id) => {
                     status.added += 1;
                     if let Ok(mut store) = self.store.lock() {
@@ -340,8 +356,9 @@ impl AppState {
         config: &crate::config::ResolvedConfig,
         item: &rss::Item,
         torrent_url: &str,
+        label: &str,
     ) -> Result<u64, EngineError> {
-        let label = feed.label.trim().to_owned();
+        let label = label.trim().to_owned();
         if !label.is_empty()
             && self
                 .labels
@@ -508,30 +525,95 @@ mod tests {
         assert_eq!(store.list("rss-seen:https://f:").expect("list").len(), 1);
     }
 
-    #[test]
-    fn preview_classifies_torrents_and_the_filter() {
-        let item = |title: &str, link: &str, enclosure: &str| rss::Item {
+    fn item(title: &str, link: &str, enclosure: &str) -> rss::Item {
+        rss::Item {
             title: title.to_owned(),
             id: title.to_owned(),
             link: link.to_owned(),
             enclosure: enclosure.to_owned(),
-        };
-        let items = vec![
-            item("Movie.2024.1080p", "", "https://x/a.torrent"),
-            item("Movie.2024.720p", "", "https://x/b.torrent"),
-            item("An article", "https://x/page", ""),
-            item("Magnet.2024.1080p", "magnet:?xt=urn:btih:abc", ""),
-        ];
-        let filter = regex::Regex::new("1080p").expect("regex");
-        let report = classify(items, Some(&filter));
-        assert_eq!(report.total, 4);
-        assert!(report.items[0].matched);
-        assert_eq!(report.items[1].reason, "filter");
-        assert_eq!(report.items[2].reason, "not a torrent");
-        assert!(report.items[3].matched);
+        }
+    }
 
-        // An empty filter keeps every torrent.
-        let report = classify(vec![item("Anything", "", "https://x/c.torrent")], None);
+    fn rule(filter: &str, label: &str) -> crate::config::RssRuleConfig {
+        crate::config::RssRuleConfig {
+            filter: filter.to_owned(),
+            label: label.to_owned(),
+        }
+    }
+
+    #[test]
+    fn preview_applies_the_rules_in_order_and_attributes_the_winner() {
+        let items = vec![
+            item("The.Godfather [Film (HUN HD)]", "", "https://x/a.torrent"),
+            item(
+                "A.nemzet.hulyeje.S01 [Sorozat (HUN HD)]",
+                "",
+                "https://x/b.torrent",
+            ),
+            item("WowGirls [XXX (Imageset)]", "", "https://x/c.torrent"),
+            item("Valami mas [Konyv]", "", "https://x/d.torrent"),
+            item("An article", "https://x/page", ""),
+        ];
+        let feed = crate::config::RssFeedConfig {
+            url: "https://x/feed".to_owned(),
+            rule: vec![
+                rule(r"(?i)\[Film", "filmek"),
+                rule(r"(?i)\[Sorozat", "sorozatok"),
+                rule(r"(?i)\[XXX", "xxx_pic"),
+            ],
+            ..crate::config::RssFeedConfig::default()
+        };
+        let rules = feed.rules().expect("rules");
+        let report = classify(items, &feed, &rules);
+
+        assert_eq!(report.total, 5);
         assert!(report.items[0].matched);
+        assert_eq!(report.items[0].rule_index, 1);
+        assert_eq!(report.items[0].rule_label, "filmek");
+        assert_eq!(report.items[1].rule_label, "sorozatok");
+        assert_eq!(report.items[2].rule_label, "xxx_pic");
+        assert!(!report.items[3].matched);
+        assert_eq!(report.items[3].reason, "no rule");
+        assert_eq!(report.items[4].reason, "not a torrent");
+    }
+
+    #[test]
+    fn a_feed_without_rules_accepts_every_torrent_with_the_feed_label() {
+        let feed = crate::config::RssFeedConfig {
+            url: "https://x/feed".to_owned(),
+            label: "movies".to_owned(),
+            ..crate::config::RssFeedConfig::default()
+        };
+        let rules = feed.rules().expect("rules");
+        let report = classify(
+            vec![item("Anything", "", "https://x/c.torrent")],
+            &feed,
+            &rules,
+        );
+        assert!(report.items[0].matched);
+        assert_eq!(report.items[0].rule_index, 0);
+        assert_eq!(report.items[0].rule_label, "movies");
+    }
+
+    #[test]
+    fn a_feed_can_accept_script_urls_as_torrents() {
+        let feed = crate::config::RssFeedConfig {
+            url: "https://ncore.pro/bookmarks/abc".to_owned(),
+            links_are_torrents: true,
+            rule: vec![rule(r"(?i)\[Film", "filmek")],
+            ..crate::config::RssFeedConfig::default()
+        };
+        let rules = feed.rules().expect("rules");
+        let report = classify(
+            vec![item(
+                "The.Godfather [Film (HUN HD)]",
+                "https://ncore.pro/rss_dl.php/id=1/key=2",
+                "",
+            )],
+            &feed,
+            &rules,
+        );
+        assert!(report.items[0].matched);
+        assert_eq!(report.items[0].rule_label, "filmek");
     }
 }

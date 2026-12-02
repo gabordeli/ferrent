@@ -19,10 +19,10 @@ use ferrent_protocol::v1::{
     MoveTorrentRequest, PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection,
     RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
     RemoveTrackerRequest, RenameTorrentFileRequest, ResumeTorrentRequest, RotateUserTokenRequest,
-    ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest,
-    SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
-    SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest, SortField,
-    TestListenPortRequest, UpdateLabelRequest, WatchRequest,
+    RssRule, ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest,
+    SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
+    SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
+    SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -174,6 +174,12 @@ enum Command {
         /// Title regex applied to the preview; empty means every torrent item.
         #[arg(long, default_value = "")]
         filter: String,
+        /// Ordered rule for the preview, `REGEX=LABEL`; repeat for more.
+        #[arg(long = "rule", value_name = "REGEX[=LABEL]")]
+        rule: Vec<String>,
+        /// Treat every item link as a torrent, even without a `.torrent` suffix.
+        #[arg(long)]
+        any_link: bool,
     },
     /// Watch directories: configured folders and their scanner counters.
     Autoadd {
@@ -1072,10 +1078,34 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 );
             }
         }
-        Command::Rss { preview, filter } => {
+        Command::Rss {
+            preview,
+            filter,
+            rule,
+            any_link,
+        } => {
             if let Some(url) = preview {
+                let rules: Vec<RssRule> = rule
+                    .iter()
+                    .map(|spec| match spec.split_once('=') {
+                        Some((filter, label)) => RssRule {
+                            filter: filter.to_owned(),
+                            label: label.to_owned(),
+                        },
+                        None => RssRule {
+                            filter: spec.clone(),
+                            label: String::new(),
+                        },
+                    })
+                    .collect();
                 let response = client
-                    .preview_rss_feed(PreviewRssFeedRequest { url, filter })
+                    .preview_rss_feed(PreviewRssFeedRequest {
+                        url,
+                        filter,
+                        rule: rules,
+                        links_are_torrents: any_link,
+                        label: String::new(),
+                    })
                     .await?
                     .into_inner();
                 if json {
@@ -1088,6 +1118,8 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                                 "torrent_url": item.torrent_url,
                                 "matched": item.matched,
                                 "reason": item.reason,
+                                "rule_index": item.rule_index,
+                                "rule_label": item.rule_label,
                             })
                         })
                         .collect();
@@ -1102,10 +1134,16 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                         response.items.iter().filter(|item| item.matched).count()
                     );
                     for item in &response.items {
+                        let rule = if item.matched && item.rule_index > 0 {
+                            format!("  #{} -> {}", item.rule_index, item.rule_label)
+                        } else {
+                            String::new()
+                        };
                         println!(
-                            "  {}  {}{}",
+                            "  {}  {}{}{}",
                             if item.matched { "yes" } else { "no " },
                             item.title,
+                            rule,
                             if item.reason.is_empty() {
                                 String::new()
                             } else {

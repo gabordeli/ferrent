@@ -27,8 +27,12 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
   zóna nélkül is; a hiányzó staging mappa létrejön.
 - **Ütemező:** sávos (green/yellow/red) időzóna-kezeléssel, a sávok
   sebesség- és pause-szabályai a configban.
-- **RSS-figyelő:** feed poll, cím-regex szűrés, dedup, automatikus add;
-  a GUI/CLI előnézetet kérhet (`PreviewRssFeed`).
+- **RSS-figyelő:** feed poll, dedup, automatikus add; feed-enként rendezett
+  címszabályok (`[[rss.feed.rule]]`: regex + címke, az első találat nyer,
+  a többi elem kimarad), a `links_are_torrents` kapcsoló a nem `.torrent`
+  végű letöltő linkekhez (pl. ncore `rss_dl.php`). A GUI szabály-modalt és
+  előnézetet ad, amely torrentenként megmutatja a nyertes szabályt; a CLI
+  `rss --preview` a feedet kérdezi le (`PreviewRssFeed`).
 - **AutoAdd:** figyelt mappák, méret/mtime stabilitás, free-space gate,
   label/move műveletek; a scanner állapota lekérdezhető. A hozzáadás
   globálisan (`[session] add_paused`) vagy mappánként szüneteltetve megy,

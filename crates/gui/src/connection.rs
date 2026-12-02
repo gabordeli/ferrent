@@ -520,18 +520,14 @@ pub async fn import_state(
     Ok(response)
 }
 
-/// What the daemon would add from one feed with the given title filter.
+/// What the daemon would add from one feed with the given rules.
 pub async fn rss_preview(
     client: &AuthClient,
-    url: &str,
-    filter: &str,
+    request: PreviewRssFeedRequest,
 ) -> Result<(u32, Vec<RssPreviewItem>), String> {
     let mut client = client.clone();
     let response = client
-        .preview_rss_feed(PreviewRssFeedRequest {
-            url: url.to_owned(),
-            filter: filter.to_owned(),
-        })
+        .preview_rss_feed(request)
         .await
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
         .into_inner();

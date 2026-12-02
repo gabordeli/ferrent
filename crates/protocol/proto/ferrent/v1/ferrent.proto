@@ -796,21 +796,39 @@ message GetRssStatusResponse {
   repeated RssFeed feeds = 1;
 }
 
+// One title rule of a feed: the regex and the label its matches get.
+message RssRule {
+  // Regex matched against the item title; empty matches everything.
+  string filter = 1;
+  // Label for the matches; empty falls back to the feed label.
+  string label = 2;
+}
+
 message PreviewRssFeedRequest {
   // Feed URL to fetch; the daemon applies the watcher's user agent and timeout.
   string url = 1;
-  // Title regex; empty means every torrent item matches.
+  // Legacy single title regex; only used when `rule` is empty.
   string filter = 2;
+  // Ordered rules; the first match wins and the item is skipped otherwise.
+  repeated RssRule rule = 3;
+  // Treat every item link as a torrent, even without a `.torrent` suffix.
+  bool links_are_torrents = 4;
+  // Feed-level fallback label for the legacy filter and empty rule labels.
+  string label = 5;
 }
 
 message RssPreviewItem {
   string title = 1;
   // The link the watcher would download; empty when the item carries none.
   string torrent_url = 2;
-  // The item is a torrent and passes the filter.
+  // The item is a torrent and matches a rule (or the feed has no rules).
   bool matched = 3;
-  // Why it is skipped: "not a torrent" or "filter"; empty when matched.
+  // Why it is skipped: "not a torrent" or "no rule"; empty when matched.
   string reason = 4;
+  // 1-based index of the winning rule; 0 when the feed has no rules.
+  uint32 rule_index = 5;
+  // The label the winning rule (or the feed) assigns.
+  string rule_label = 6;
 }
 
 message PreviewRssFeedResponse {

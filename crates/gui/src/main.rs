@@ -39,8 +39,8 @@ type ImportPreviewData = (
 );
 
 use ferrent_protocol::v1::{
-    EventEntry as ProtoEvent, Label as ProtoLabel, SortField, Torrent, TorrentFile, TorrentPeer,
-    TorrentState, TorrentTracker,
+    EventEntry as ProtoEvent, Label as ProtoLabel, PreviewRssFeedRequest, RssRule, SortField,
+    Torrent, TorrentFile, TorrentPeer, TorrentState, TorrentTracker,
 };
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -314,8 +314,16 @@ enum Message {
     RssRemove,
     RssField(RssField, String),
     RssFeedEnabled(bool),
+    RssLinksAreTorrents(bool),
     RssPoll(String),
     RssWatcherEnabled(bool),
+    RssRulesOpen,
+    RssRulesClose,
+    RssRuleAdd,
+    RssRuleRemove(usize),
+    RssRuleMove(usize, i32),
+    RssRuleFilter(usize, String),
+    RssRuleLabel(usize, String),
     RssPreview,
     RssPreviewed(Result<(u32, Vec<ferrent_protocol::v1::RssPreviewItem>), String>),
     ShowView(View),
@@ -449,6 +457,7 @@ enum Modal {
     Remove,
     SetLabel,
     Rename,
+    RssRules,
 }
 
 impl Modal {
@@ -460,6 +469,7 @@ impl Modal {
             Self::Remove => i18n::t("Remove torrents"),
             Self::SetLabel => i18n::t("Set label"),
             Self::Rename => i18n::t("Rename file"),
+            Self::RssRules => i18n::t("RSS rules"),
         }
     }
 
@@ -471,6 +481,7 @@ impl Modal {
             Self::Remove => (480.0, 260.0),
             Self::SetLabel => (420.0, 420.0),
             Self::Rename => (560.0, 480.0),
+            Self::RssRules => (760.0, 560.0),
         }
     }
 }
@@ -1563,6 +1574,60 @@ impl App {
                 // here rebuilds the tree and steals focus from the input.
                 Task::none()
             }
+            Message::RssLinksAreTorrents(value) => {
+                if let Some(row) = self.settings.selected_rss_mut() {
+                    row.links_are_torrents = value;
+                }
+                Task::none()
+            }
+            Message::RssRulesOpen => {
+                if self.settings.selected_rss().is_some() {
+                    self.open_modal(Modal::RssRules);
+                }
+                Task::none()
+            }
+            Message::RssRulesClose => {
+                self.open_modal(Modal::Settings);
+                Task::none()
+            }
+            Message::RssRuleAdd => {
+                if let Some(row) = self.settings.selected_rss_mut() {
+                    row.add_rule();
+                }
+                Task::none()
+            }
+            Message::RssRuleRemove(index) => {
+                if let Some(row) = self.settings.selected_rss_mut() {
+                    row.remove_rule(index);
+                }
+                Task::none()
+            }
+            Message::RssRuleMove(index, delta) => {
+                if let Some(row) = self.settings.selected_rss_mut() {
+                    row.move_rule(index, delta);
+                }
+                Task::none()
+            }
+            Message::RssRuleFilter(index, value) => {
+                if let Some(rule) = self
+                    .settings
+                    .selected_rss_mut()
+                    .and_then(|row| row.rules.get_mut(index))
+                {
+                    rule.filter = value;
+                }
+                Task::none()
+            }
+            Message::RssRuleLabel(index, value) => {
+                if let Some(rule) = self
+                    .settings
+                    .selected_rss_mut()
+                    .and_then(|row| row.rules.get_mut(index))
+                {
+                    rule.label = value;
+                }
+                Task::none()
+            }
             Message::RssPreview => {
                 let Some(row) = self.settings.selected_rss() else {
                     return Task::none();
@@ -1571,13 +1636,26 @@ impl App {
                     self.settings.rss_preview_error = Some(i18n::t("Not connected").to_owned());
                     return Task::none();
                 };
-                let url = row.url.clone();
-                let filter = row.filter.clone();
+                let request = PreviewRssFeedRequest {
+                    url: row.url.trim().to_owned(),
+                    filter: row.filter.trim().to_owned(),
+                    rule: row
+                        .rules
+                        .iter()
+                        .map(|rule| RssRule {
+                            filter: rule.filter.trim().to_owned(),
+                            label: rule.label.trim().to_owned(),
+                        })
+                        .collect(),
+                    links_are_torrents: row.links_are_torrents,
+                    label: row.label.trim().to_owned(),
+                };
+                let signature = row.preview_signature();
                 self.settings.rss_preview_loading = true;
                 self.settings.rss_preview_error = None;
-                self.settings.rss_preview_for = Some((url.clone(), filter.clone()));
+                self.settings.rss_preview_for = Some(signature);
                 Task::perform(
-                    async move { connection::rss_preview(&client, &url, &filter).await },
+                    async move { connection::rss_preview(&client, request).await },
                     Message::RssPreviewed,
                 )
             }
@@ -3504,6 +3582,7 @@ impl App {
             Modal::Remove => (self.remove_view(), modal.size()),
             Modal::SetLabel => (self.set_label_view(), modal.size()),
             Modal::Rename => (self.rename_view(), modal.size()),
+            Modal::RssRules => (self.rss_rules_view(), modal.size()),
         };
         let overlay = self.modal_overlay(panel, size);
         iced::widget::stack![base, overlay].into()
@@ -5525,6 +5604,42 @@ impl App {
             ]
             .spacing(8),
             rss_field_view(row, RssField::Filter, "2160p"),
+            container(
+                column![
+                    row![
+                        text(i18n::t_fmt("{} rules", &[&row.rules.len().to_string()]))
+                            .size(11)
+                            .color(theme::text_secondary()),
+                        horizontal_space(),
+                        action_button(i18n::t("Edit rules…"), Message::RssRulesOpen, true),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                    text(i18n::t(
+                        "The first matching rule wins; an item matching none is skipped."
+                    ))
+                    .size(10)
+                    .color(dim),
+                ]
+                .spacing(3),
+            )
+            .padding(8)
+            .style(|_theme: &iced::Theme| container::Style {
+                background: Some(theme::bg_secondary().into()),
+                border: iced::Border {
+                    color: theme::border(),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..container::Style::default()
+            }),
+            checkbox(
+                i18n::t("Links are torrents without a .torrent suffix"),
+                row.links_are_torrents
+            )
+            .on_toggle(Message::RssLinksAreTorrents)
+            .size(14)
+            .text_size(12),
             row![
                 checkbox(i18n::t("Enabled"), row.enabled)
                     .on_toggle(Message::RssFeedEnabled)
@@ -5562,13 +5677,31 @@ impl App {
                 .size(11)
                 .color(theme::text_secondary()),
             );
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for item in items.iter().filter(|item| item.matched) {
+                *counts.entry(item.rule_label.as_str()).or_default() += 1;
+            }
+            if !counts.is_empty() {
+                let summary = counts
+                    .iter()
+                    .map(|(label, count)| {
+                        if label.is_empty() {
+                            format!("? {count}")
+                        } else {
+                            format!("{label} {count}")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                editor = editor.push(text(summary).size(10).color(theme::primary()));
+            }
             let stale = settings
                 .rss_preview_for
-                .as_ref()
-                .is_none_or(|(url, filter)| url != row.url.trim() || filter != row.filter.trim());
+                .as_deref()
+                .is_none_or(|signature| signature != row.preview_signature());
             editor = editor.push(
                 text(if stale {
-                    i18n::t("The feed or filter changed; run the preview again.")
+                    i18n::t("The feed changed; run the preview again.")
                 } else {
                     " "
                 })
@@ -5583,13 +5716,27 @@ impl App {
                     .map(|item| {
                         let reason = if item.matched {
                             String::new()
-                        } else if item.reason == "filter" {
-                            i18n::t("title does not match the filter").to_owned()
+                        } else if item.reason == "no rule" || item.reason == "filter" {
+                            i18n::t("no rule matches").to_owned()
+                        } else if row.links_are_torrents {
+                            i18n::t("no download link").to_owned()
                         } else {
-                            i18n::t("no .torrent link").to_owned()
+                            i18n::t("no .torrent link (turn on the link option above)").to_owned()
+                        };
+                        let rule = if !item.matched {
+                            String::new()
+                        } else if item.rule_index == 0 {
+                            if item.rule_label.is_empty() {
+                                String::new()
+                            } else {
+                                format!("→ {}", item.rule_label)
+                            }
+                        } else {
+                            format!("#{} → {}", item.rule_index, item.rule_label)
                         };
                         let mut info = column![
                             text(&item.title).size(11).width(Length::Fill),
+                            text(rule).size(10).color(theme::primary()),
                             text(&item.torrent_url)
                                 .size(9)
                                 .color(dim)
@@ -5631,6 +5778,171 @@ impl App {
         }
 
         editor.padding([0, 10]).max_width(560.0).into()
+    }
+
+    fn rss_rules_view(&self) -> Element<'_, Message> {
+        let settings = &self.settings;
+        let dim = theme::text_muted();
+        let Some(row) = settings.selected_rss() else {
+            return text(i18n::t("Select a feed first.")).size(12).into();
+        };
+
+        let mut choices = vec![settings::LabelChoice(String::new())];
+        choices.extend(
+            settings
+                .labels
+                .iter()
+                .map(|entry| settings::LabelChoice(entry.label.name.clone())),
+        );
+        let fresh = settings
+            .rss_preview_for
+            .as_deref()
+            .is_some_and(|signature| signature == row.preview_signature());
+        let mut hits: BTreeMap<u32, usize> = BTreeMap::new();
+        if fresh {
+            if let Some((_, items)) = &settings.rss_preview {
+                for item in items.iter().filter(|item| item.matched) {
+                    *hits.entry(item.rule_index).or_default() += 1;
+                }
+            }
+        }
+
+        let rule_row = |index: usize, rule: &settings::RssRuleRow| -> Element<'_, Message> {
+            let error = if rule.filter.trim().is_empty() {
+                Some(i18n::t("needs a regex").to_owned())
+            } else {
+                rule.compile().err()
+            };
+            let hit = hits
+                .get(&u32::try_from(index + 1).unwrap_or(u32::MAX))
+                .copied()
+                .unwrap_or(0);
+            let up = (index > 0).then_some(Message::RssRuleMove(index, -1));
+            let down = (index + 1 < row.rules.len()).then_some(Message::RssRuleMove(index, 1));
+            let small = |label: &str, message: Message| {
+                button(text(label.to_owned()).size(11))
+                    .on_press_maybe(Some(message))
+                    .padding([2, 6])
+                    .style(|_theme: &iced::Theme, _status| button::Style {
+                        background: None,
+                        text_color: theme::text_secondary(),
+                        ..button::Style::default()
+                    })
+            };
+            let mut line = column![
+                row![
+                    text(format!("#{}", index + 1))
+                        .size(10)
+                        .color(dim)
+                        .width(Length::Fixed(22.0)),
+                    text_input(i18n::t("title regex, e.g. \\[Film"), &rule.filter)
+                        .id(text_input::Id::new(format!(
+                            "rss-rule-{index}-{}",
+                            row.url.trim()
+                        )))
+                        .style(muted_input_style)
+                        .padding([4, 8])
+                        .size(12)
+                        .on_input(move |value| Message::RssRuleFilter(index, value))
+                        .width(Length::Fill),
+                    pick_list(
+                        choices.clone(),
+                        Some(settings::LabelChoice(rule.label.clone())),
+                        move |choice| Message::RssRuleLabel(index, choice.0),
+                    )
+                    .text_size(12)
+                    .padding([4, 6])
+                    .width(Length::Fixed(170.0)),
+                    text(if fresh {
+                        format!("{hit}")
+                    } else {
+                        "–".to_owned()
+                    })
+                    .size(10)
+                    .color(if hit > 0 { theme::primary() } else { dim })
+                    .width(Length::Fixed(28.0)),
+                    button(text("↑").size(12))
+                        .on_press_maybe(up)
+                        .padding([2, 6])
+                        .style(|_theme: &iced::Theme, _status| button::Style {
+                            background: None,
+                            text_color: theme::text_secondary(),
+                            ..button::Style::default()
+                        }),
+                    button(text("↓").size(12))
+                        .on_press_maybe(down)
+                        .padding([2, 6])
+                        .style(|_theme: &iced::Theme, _status| button::Style {
+                            background: None,
+                            text_color: theme::text_secondary(),
+                            ..button::Style::default()
+                        }),
+                    small("✕", Message::RssRuleRemove(index),),
+                ]
+                .spacing(6)
+                .align_y(iced::Alignment::Center)
+            ];
+            if let Some(error) = error {
+                line = line.push(text(error).size(10).color(theme::error()));
+            }
+            line.into()
+        };
+
+        let rules: Vec<Element<Message>> = row
+            .rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| rule_row(index, rule))
+            .collect();
+
+        let mut list = column![].spacing(6);
+        if rules.is_empty() {
+            list = list.push(
+                text(i18n::t(
+                    "No rules yet: every torrent of this feed gets the feed label.",
+                ))
+                .size(11)
+                .color(dim),
+            );
+        } else {
+            list = list.push(
+                text(i18n::t("Hits come from the last preview of this feed."))
+                    .size(10)
+                    .color(dim),
+            );
+            for rule in rules {
+                list = list.push(rule);
+            }
+        }
+
+        let body = column![
+            row![
+                text(if row.url.trim().is_empty() {
+                    i18n::t("(no URL)").to_owned()
+                } else {
+                    row.url.trim().to_owned()
+                })
+                .size(11)
+                .color(theme::text_secondary()),
+                horizontal_space(),
+                text(i18n::t_fmt(
+                    "{} rules · first match wins",
+                    &[&row.rules.len().to_string()]
+                ))
+                .size(10)
+                .color(dim),
+            ]
+            .align_y(iced::Alignment::Center),
+            scrollable(list).height(Length::Fill),
+            row![
+                action_button(i18n::t("Add rule"), Message::RssRuleAdd, true),
+                horizontal_space(),
+                action_button(i18n::t("Close"), Message::RssRulesClose, true),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10);
+        modal_panel(Modal::RssRules, body.into())
     }
 
     fn settings_appearance_view(&self) -> Element<'_, Message> {

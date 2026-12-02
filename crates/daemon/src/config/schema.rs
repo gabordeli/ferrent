@@ -571,7 +571,17 @@ pub struct RssFeedConfig {
     /// daemon's download directory.
     pub save_path: String,
     /// Regex matched against the item title; empty accepts everything.
+    ///
+    /// Kept for older configs: when `rule` is empty, this one regex applies to
+    /// the whole feed and its matches get the feed `label`.
     pub filter: String,
+    /// Ordered title rules (`[[rss.feed.rule]]`). The first match wins and
+    /// picks its own label; an item matching none is skipped. Empty means
+    /// "use `filter` and the feed label".
+    pub rule: Vec<RssRuleConfig>,
+    /// Treat every item link as a torrent download even when it does not end
+    /// in `.torrent` (trackers hand them out from script URLs).
+    pub links_are_torrents: bool,
     pub enabled: bool,
 }
 
@@ -582,8 +592,73 @@ impl Default for RssFeedConfig {
             label: String::new(),
             save_path: String::new(),
             filter: String::new(),
+            rule: Vec::new(),
+            links_are_torrents: false,
             enabled: true,
         }
+    }
+}
+
+/// One title rule of a feed: a regex and the label its matches get.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RssRuleConfig {
+    /// Regex matched against the item title; empty matches everything.
+    pub filter: String,
+    /// Label for the matches; empty falls back to the feed label.
+    pub label: String,
+}
+
+impl RssFeedConfig {
+    /// The ordered `(regex, label)` rules the watcher applies.
+    ///
+    /// A config with only the legacy `filter` becomes one rule carrying the
+    /// feed label, so old feeds keep working unchanged.
+    pub fn rules(&self) -> Result<Vec<(regex::Regex, String)>, String> {
+        let mut rules = Vec::with_capacity(self.rule.len().max(1));
+        for (index, rule) in self.rule.iter().enumerate() {
+            let filter = rule.filter.trim();
+            if filter.is_empty() {
+                return Err(format!(
+                    "rss rule {} of {}: filter must not be empty",
+                    index + 1,
+                    self.url.trim()
+                ));
+            }
+            let regex = regex::Regex::new(filter).map_err(|error| {
+                format!("rss rule {} of {}: {error}", index + 1, self.url.trim())
+            })?;
+            let label = if rule.label.trim().is_empty() {
+                self.label.clone()
+            } else {
+                rule.label.trim().to_owned()
+            };
+            rules.push((regex, label));
+        }
+        if rules.is_empty() && !self.filter.trim().is_empty() {
+            let regex = regex::Regex::new(self.filter.trim())
+                .map_err(|error| format!("rss filter for {}: {error}", self.url.trim()))?;
+            rules.push((regex, self.label.clone()));
+        }
+        Ok(rules)
+    }
+
+    /// The rule an item gets: `(1-based index, label)`, or `(0, feed label)`
+    /// when the feed has no rules at all. `None` means "skip this item".
+    #[must_use]
+    pub fn rule_for<'a>(
+        &'a self,
+        title: &str,
+        rules: &'a [(regex::Regex, String)],
+    ) -> Option<(usize, &'a str)> {
+        if rules.is_empty() {
+            return Some((0, self.label.as_str()));
+        }
+        rules
+            .iter()
+            .enumerate()
+            .find(|(_, (regex, _))| regex.is_match(title))
+            .map(|(index, (_, label))| (index + 1, label.as_str()))
     }
 }
 
@@ -607,9 +682,8 @@ impl RssConfig {
             if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
                 return Err(format!("rss feed url must be http(s): {url:?}"));
             }
-            if !feed.filter.trim().is_empty() {
-                regex::Regex::new(feed.filter.trim())
-                    .map_err(|error| format!("rss filter for {url}: {error}"))?;
+            if !feed.filter.trim().is_empty() || !feed.rule.is_empty() {
+                feed.rules()?;
             }
         }
         Ok(())
@@ -1393,6 +1467,136 @@ staging = true
         let resolved = file.resolve(&env(&[])).expect("resolve");
         assert_eq!(resolved.diskguard.min_free_bytes, 1 << 30);
         assert_eq!(resolved.diskguard.poll_secs, 60);
+    }
+
+    #[test]
+    fn rss_rules_are_ordered_and_pick_the_first_match() {
+        let config = FileConfig::parse(
+            r#"
+[[rss.feed]]
+url = "https://tracker.example/bookmarks"
+label = "filmek"
+
+[[rss.feed.rule]]
+filter = "(?i)\\[Film"
+label = "filmek"
+
+[[rss.feed.rule]]
+filter = "(?i)\\[Sorozat"
+label = "sorozatok"
+
+[[rss.feed.rule]]
+filter = "(?i)\\[XXX"
+label = "xxx_pic"
+"#,
+        )
+        .expect("parse");
+        let feed = &config.rss.feed[0];
+        let rules = feed.rules().expect("rules");
+        assert_eq!(rules.len(), 3);
+        assert_eq!(
+            feed.rule_for("The.Godfather.1990 [Film (HUN HD)]", &rules),
+            Some((1, "filmek"))
+        );
+        assert_eq!(
+            feed.rule_for("A.nemzet.hulyeje.S01 [Sorozat (HUN HD)]", &rules),
+            Some((2, "sorozatok"))
+        );
+        assert_eq!(
+            feed.rule_for("WowGirls [XXX (Imageset)]", &rules),
+            Some((3, "xxx_pic"))
+        );
+        // No rule matches: skipped, not a silent fallback.
+        assert_eq!(feed.rule_for("Valami mas [Konyv]", &rules), None);
+    }
+
+    #[test]
+    fn a_legacy_filter_becomes_one_rule_with_the_feed_label() {
+        let config = FileConfig::parse(
+            r#"
+[[rss.feed]]
+url = "https://tracker.example/feed"
+label = "movies"
+filter = "2160p"
+"#,
+        )
+        .expect("parse");
+        let feed = &config.rss.feed[0];
+        let rules = feed.rules().expect("rules");
+        assert_eq!(rules.len(), 1);
+        assert_eq!(
+            feed.rule_for("Movie.2024.2160p", &rules),
+            Some((1, "movies"))
+        );
+        assert_eq!(feed.rule_for("Movie.2024.1080p", &rules), None);
+
+        // A feed with neither rules nor a filter keeps the old accept-all.
+        let config = FileConfig::parse(
+            "[[rss.feed]]\nurl = \"https://tracker.example/feed\"\nlabel = \"movies\"\n",
+        )
+        .expect("parse");
+        let feed = &config.rss.feed[0];
+        let rules = feed.rules().expect("rules");
+        assert!(rules.is_empty());
+        assert_eq!(feed.rule_for("Anything", &rules), Some((0, "movies")));
+    }
+
+    #[test]
+    fn rss_rules_are_validated_and_empty_rules_get_the_feed_label() {
+        let config = FileConfig::parse(
+            r#"
+[[rss.feed]]
+url = "https://tracker.example/feed"
+
+[[rss.feed.rule]]
+filter = "("
+"#,
+        )
+        .expect("parse");
+        let error = config.rss.feed[0].rules().expect_err("invalid regex");
+        assert!(error.contains("rule 1"), "{error}");
+
+        let config = FileConfig::parse(
+            r#"
+[[rss.feed]]
+url = "https://tracker.example/feed"
+
+[[rss.feed.rule]]
+filter = "   "
+"#,
+        )
+        .expect("parse");
+        let error = config.rss.feed[0].rules().expect_err("empty filter");
+        assert!(error.contains("must not be empty"), "{error}");
+
+        let config = FileConfig::parse(
+            r#"
+[[rss.feed]]
+url = "https://tracker.example/feed"
+label = "movies"
+
+[[rss.feed.rule]]
+filter = "1080p"
+"#,
+        )
+        .expect("parse");
+        let feed = &config.rss.feed[0];
+        let rules = feed.rules().expect("rules");
+        assert_eq!(feed.rule_for("Movie.1080p", &rules), Some((1, "movies")));
+    }
+
+    #[test]
+    fn a_feed_can_treat_every_link_as_a_torrent() {
+        let config = FileConfig::parse(
+            r#"
+[[rss.feed]]
+url = "https://ncore.pro/bookmarks/abc"
+links_are_torrents = true
+"#,
+        )
+        .expect("parse");
+        assert!(config.rss.feed[0].links_are_torrents);
+        assert!(!RssFeedConfig::default().links_are_torrents);
     }
 
     #[test]

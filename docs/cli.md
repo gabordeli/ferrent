@@ -319,7 +319,7 @@ debian-13.torrent (28416 bytes, 3f2a…)
 A daemon hostján lévő fájlból/könyvtárból épít `.torrent`-et; a `--output`
 alapja `<név>.torrent` a kliens gépén.
 
-### `ferrent-cli rss [--preview <url>] [--filter <regex>]`
+### `ferrent-cli rss [--preview <url>] [--filter <regex>] [--rule <regex>[=<label>]] [--any-link]`
 
 ```text
 $ ferrent-cli rss
@@ -329,10 +329,19 @@ $ ferrent-cli rss --preview https://feed.example/rss --filter '1080p'
 2 items, 1 matched
   yes  Some.Release.1080p
   no   Some.Release.720p  (filter)
+
+$ ferrent-cli rss --preview https://ncore.pro/bookmarks/… --any-link \
+    --rule '\[Film=filmek' --rule '\[Sorozat=sorozatok'
+5 items, 5 matched
+  yes  WowGirls… [XXX (Imageset)]  #3 -> xxx_pic
+  yes  A.nemzet.hulyeje… [Sorozat]  #2 -> sorozatok
+  yes  The.Godfather… [Film]  #1 -> filmek
 ```
 
 A figyelő állapota; `--preview` a daemon user agentjével és időkorlátjával
-letölti a feedet, és megmutatja, mit fogadna el.
+letölti a feedet, és megmutatja, mit fogadna el. A `--rule` sorrendben
+értékelődik, az első találat nyer; `--any-link` a nem `.torrent` végű
+letöltő linkekhez kell (pl. `rss_dl.php`).
 
 ### `ferrent-cli autoadd [--scan] [--path <dir>]`
 
