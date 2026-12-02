@@ -12,9 +12,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use ferrent_gui::actions::{self, TorrentAction};
-use ferrent_gui::activity::{
-    ActivityLog, Change, Event as ActivityEvent, Source as ActivitySource,
-};
 use ferrent_gui::config::{GuiConfig, PinDecision, ServerProfile, parse_hex};
 use ferrent_gui::connection::{self, ListQuery, Page, ServerConfig, ServerStatus};
 use ferrent_gui::i18n;
@@ -42,7 +39,8 @@ type ImportPreviewData = (
 );
 
 use ferrent_protocol::v1::{
-    Label as ProtoLabel, SortField, Torrent, TorrentFile, TorrentPeer, TorrentState, TorrentTracker,
+    EventEntry as ProtoEvent, Label as ProtoLabel, SortField, Torrent, TorrentFile, TorrentPeer,
+    TorrentState, TorrentTracker,
 };
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -190,6 +188,7 @@ enum Message {
     SettingsTestPort,
     SettingsPortTested(Result<connection::PortTest, String>),
     StatsLoaded(Result<connection::StatsSnapshot, String>),
+    EventsLoaded(Result<Vec<ProtoEvent>, String>),
     PageLoaded {
         request: u64,
         offset: usize,
@@ -566,7 +565,8 @@ struct App {
     update_state: UpdateState,
     /// Download/upload pairs from the last five minutes, one per poll.
     rate_history: std::collections::VecDeque<(f32, f32)>,
-    activity: ActivityLog,
+    /// Durable runtime events of the selected torrent (Activity tab).
+    events: Vec<ProtoEvent>,
 
     modifiers: Modifiers,
     measure: bool,
@@ -681,7 +681,7 @@ impl Default for App {
             update: None,
             update_state: UpdateState::Idle,
             rate_history: std::collections::VecDeque::new(),
-            activity: ActivityLog::new(),
+            events: Vec::new(),
             modifiers: Modifiers::empty(),
             measure: std::env::args().any(|arg| arg == "--measure" || arg == "--auto"),
             measure_started: None,
@@ -1009,6 +1009,16 @@ impl App {
                 match result {
                     Ok(stats) => self.stats = Some(stats),
                     Err(error) => self.set_notice(error),
+                }
+                Task::none()
+            }
+            Message::EventsLoaded(result) => {
+                match result {
+                    Ok(events) => self.events = events,
+                    Err(error) => {
+                        self.events.clear();
+                        self.set_notice(error);
+                    }
                 }
                 Task::none()
             }
@@ -2343,7 +2353,6 @@ impl App {
         }
         match result {
             Ok(page) => {
-                self.activity.observe(&page.torrents, SystemTime::now());
                 self.page = page;
                 self.page_offset = Some(offset);
                 let max = table::max_scroll(self.page.total as usize);
@@ -2836,26 +2845,6 @@ impl App {
         self.action_in_flight = false;
         if errors.is_empty() {
             self.status = format!("{} ok ({} torrent(s))", action.label(), undo.selected.len());
-            let at = SystemTime::now();
-            match action {
-                TorrentAction::Pause => {
-                    self.activity.client_states(
-                        &undo.selected_torrents,
-                        TorrentState::Paused as i32,
-                        at,
-                    );
-                }
-                TorrentAction::Resume => {
-                    self.activity.client_states(
-                        &undo.selected_torrents,
-                        TorrentState::Downloading as i32,
-                        at,
-                    );
-                }
-                TorrentAction::Remove { .. } => {
-                    self.activity.client_removed(&undo.selected_torrents, at);
-                }
-            }
             if matches!(action, TorrentAction::Remove { .. }) {
                 Task::batch([self.refresh_page(), self.load_labels()])
             } else {
@@ -7534,6 +7523,7 @@ impl App {
         self.details_for = Some(id);
         self.details_payload = None;
         self.details_error = None;
+        self.events.clear();
         match self.details_tab {
             DetailsTab::Pieces => Task::perform(
                 async move { connection::piece_map(&client, id).await },
@@ -7585,7 +7575,11 @@ impl App {
                 async move { connection::stats(&client).await },
                 Message::StatsLoaded,
             ),
-            DetailsTab::General | DetailsTab::Activity => Task::none(),
+            DetailsTab::Activity => Task::perform(
+                async move { connection::events(&client, id, 200).await },
+                Message::EventsLoaded,
+            ),
+            DetailsTab::General => Task::none(),
         }
     }
 
@@ -8030,20 +8024,15 @@ impl App {
 
     fn activity_body(&self) -> Element<'_, Message> {
         let dim = theme::text_secondary();
-        // With a torrent selected the tab is its history; without one it is
-        // the whole session, newest first.
-        let only = self.active;
-        if self.activity.is_empty(only) {
-            let message = if only.is_some() {
-                "No events for this torrent yet."
-            } else {
-                "No events observed yet."
-            };
-            return text(message).size(12).color(dim).into();
+        if self.events.is_empty() {
+            return text("No recorded events for this torrent yet.")
+                .size(12)
+                .color(dim)
+                .into();
         }
         let rows = self
-            .activity
-            .iter(only)
+            .events
+            .iter()
             .map(|event| self.activity_row(event))
             .collect::<Vec<Element<Message>>>();
         scrollable(WidgetColumn::with_children(rows).spacing(2))
@@ -8051,40 +8040,41 @@ impl App {
             .into()
     }
 
-    fn activity_row(&self, event: &ActivityEvent) -> Element<'_, Message> {
+    fn activity_row(&self, event: &ProtoEvent) -> Element<'_, Message> {
         let dim = theme::text_secondary();
-        let (change, color) = match &event.change {
-            Change::State(state) => {
-                let label = table::state_label(*state);
-                let color = if *state == TorrentState::Error as i32 {
-                    theme::error()
-                } else {
-                    dim
-                };
-                (label.to_owned(), color)
-            }
-            Change::Removed => ("removed".to_owned(), theme::error()),
+        let color = if event.kind == "error" {
+            theme::error()
+        } else {
+            dim
         };
-        let from = event.from.map_or_else(
-            || "—".to_owned(),
-            |state| table::state_label(state).to_owned(),
-        );
-        let source = match event.source {
-            ActivitySource::Client => "client",
-            ActivitySource::Daemon => "daemon",
+        let change = if event.from.is_empty() {
+            event.to.clone()
+        } else {
+            format!("{} → {}", event.from, event.to)
         };
-        let when = chrono::DateTime::<chrono::Local>::from(event.at)
-            .format("%H:%M:%S")
-            .to_string();
+        let when = chrono::DateTime::from_timestamp(event.at_unix, 0)
+            .map(|time| {
+                time.with_timezone(&chrono::Local)
+                    .format("%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_else(|| event.at_unix.to_string());
+        let label = if event.detail.is_empty() {
+            event.name.clone()
+        } else {
+            format!("{}  {}", event.name, event.detail)
+        };
         row![
-            text(when).size(11).color(dim).width(Length::Fixed(64.0)),
-            text(from).size(11).color(dim).width(Length::Fixed(92.0)),
+            text(when).size(11).color(dim).width(Length::Fixed(96.0)),
+            text(event.kind.clone())
+                .size(11)
+                .color(color)
+                .width(Length::Fixed(64.0)),
             text(change)
                 .size(11)
                 .color(color)
-                .width(Length::Fixed(92.0)),
-            text(source).size(11).color(dim).width(Length::Fixed(56.0)),
-            text(event.name.clone()).size(11).width(Length::Fill),
+                .width(Length::Fixed(180.0)),
+            text(label).size(11).width(Length::Fill),
             text(format!("#{}", event.torrent_id))
                 .size(11)
                 .color(dim)

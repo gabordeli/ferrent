@@ -19,35 +19,35 @@ use ferrent_protocol::v1::{
     AuthenticateRequest, AuthenticateResponse, AutoAddDirStatus, ConfigChanged, CreateLabelRequest,
     CreateTorrentRequest, CreateTorrentResponse, CreateUserRequest, CreateUserResponse,
     DeleteLabelRequest, DeleteLabelResponse, DeleteUserRequest, DeleteUserResponse,
-    Disk as ProtoDisk, DiskZone as ProtoDiskZone, ForceAnnounceRequest, ForceAnnounceResponse,
-    GetAutoAddStatusRequest, GetAutoAddStatusResponse, GetConfigRequest, GetConfigResponse,
-    GetDisksRequest, GetDisksResponse, GetHookStatusRequest, GetHookStatusResponse,
-    GetNotificationStatusRequest, GetNotificationStatusResponse, GetPieceMapRequest,
-    GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse, GetStatsRequest,
-    GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
+    Disk as ProtoDisk, DiskZone as ProtoDiskZone, EventEntry, ForceAnnounceRequest,
+    ForceAnnounceResponse, GetAutoAddStatusRequest, GetAutoAddStatusResponse, GetConfigRequest,
+    GetConfigResponse, GetDisksRequest, GetDisksResponse, GetHookStatusRequest,
+    GetHookStatusResponse, GetNotificationStatusRequest, GetNotificationStatusResponse,
+    GetPieceMapRequest, GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse,
+    GetStatsRequest, GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
     GetTorrentFilesResponse, GetTorrentPeersRequest, GetTorrentPeersResponse, GetTorrentRequest,
     GetTorrentResponse, GetTorrentTrackersRequest, GetTorrentTrackersResponse, GetWebSeedsRequest,
     GetWebSeedsResponse, HookRun as ProtoHookRun, ImportOutcome, ImportPreviewRequest,
     ImportPreviewResponse, ImportStateRequest, ImportStateResponse, ImportTorrentEntry,
     Label as ProtoLabel, LabelEntry, LabelResponse, ListAuditRequest, ListAuditResponse,
-    ListLabelsRequest, ListLabelsResponse, ListTorrentsRequest, ListTorrentsResponse,
-    ListUsersRequest, ListUsersResponse, MoveTorrentRequest, MoveTorrentResponse,
-    PauseTorrentRequest, PauseTorrentResponse, PreviewRssFeedRequest, PreviewRssFeedResponse,
-    Progress, QueueDirection as ProtoQueueDirection, RecheckTorrentRequest, RecheckTorrentResponse,
-    RefreshBlocklistRequest, RefreshBlocklistResponse, RelocateTorrentRequest,
-    RelocateTorrentResponse, RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest,
-    RemoveTrackerResponse, Removed, RenameTorrentFileRequest, RenameTorrentFileResponse,
-    ResumeTorrentRequest, ResumeTorrentResponse, RevokeSessionRequest, RevokeSessionResponse,
-    RotateUserTokenRequest, RotateUserTokenResponse, RssPreviewItem, ScanAutoAddRequest,
-    ScanAutoAddResponse, SendTestNotificationRequest, SendTestNotificationResponse,
-    SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest, SetFilePrioritiesResponse,
-    SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse,
-    SetTorrentLabelRequest, SetTorrentLabelResponse, SetTorrentLimitsRequest,
-    SetTorrentLimitsResponse, SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest,
-    SetUserRoleResponse, SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged,
-    TestListenPortRequest, TestListenPortResponse, Torrent, TorrentFile, TorrentFinished,
-    TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, UserInfo, WatchRequest,
-    WatchResponse,
+    ListEventsRequest, ListEventsResponse, ListLabelsRequest, ListLabelsResponse,
+    ListTorrentsRequest, ListTorrentsResponse, ListUsersRequest, ListUsersResponse,
+    MoveTorrentRequest, MoveTorrentResponse, PauseTorrentRequest, PauseTorrentResponse,
+    PreviewRssFeedRequest, PreviewRssFeedResponse, Progress, QueueDirection as ProtoQueueDirection,
+    RecheckTorrentRequest, RecheckTorrentResponse, RefreshBlocklistRequest,
+    RefreshBlocklistResponse, RelocateTorrentRequest, RelocateTorrentResponse,
+    RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest, RemoveTrackerResponse,
+    Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, ResumeTorrentRequest,
+    ResumeTorrentResponse, RevokeSessionRequest, RevokeSessionResponse, RotateUserTokenRequest,
+    RotateUserTokenResponse, RssPreviewItem, ScanAutoAddRequest, ScanAutoAddResponse,
+    SendTestNotificationRequest, SendTestNotificationResponse, SetConfigRequest, SetConfigResponse,
+    SetFilePrioritiesRequest, SetFilePrioritiesResponse, SetSequentialRequest,
+    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
+    SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse,
+    SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse,
+    SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest,
+    TestListenPortResponse, Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState,
+    TorrentTracker, UpdateLabelRequest, UserInfo, WatchRequest, WatchResponse,
 };
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -1051,6 +1051,15 @@ impl Ferrent for FerrentService {
                 path.display()
             )));
         }
+        let (name, from) = self.state.mirror.get(id).map_or_else(
+            || (String::new(), String::new()),
+            |torrent| {
+                (
+                    torrent.name,
+                    torrent.save_path.to_string_lossy().into_owned(),
+                )
+            },
+        );
         let target = path.clone();
         self.with_engine(move |engine| engine.move_storage(id, target))
             .await?;
@@ -1062,6 +1071,16 @@ impl Ferrent for FerrentService {
             self.with_engine(move |engine| engine.force_recheck(id))
                 .await?;
         }
+        self.state.log_event(
+            crate::eventlog::Entry::at("relocate", id, name)
+                .with_transition(&from, &path.to_string_lossy())
+                .with_detail(if request.no_recheck {
+                    "no recheck"
+                } else {
+                    "recheck"
+                }),
+            true,
+        );
         Ok(Response::new(RelocateTorrentResponse {
             save_path: path.to_string_lossy().into_owned(),
         }))
@@ -1531,6 +1550,16 @@ impl Ferrent for FerrentService {
         let id = request.into_inner().id;
         self.with_engine(move |engine| engine.force_recheck(id))
             .await?;
+        let name = self
+            .state
+            .mirror
+            .get(id)
+            .map(|torrent| torrent.name)
+            .unwrap_or_default();
+        self.state.log_event(
+            crate::eventlog::Entry::at("recheck", id, name).with_detail("requested"),
+            true,
+        );
         Ok(Response::new(RecheckTorrentResponse {}))
     }
 
@@ -2270,6 +2299,43 @@ impl Ferrent for FerrentService {
         })
         .collect();
         Ok(Response::new(ListAuditResponse { entries }))
+    }
+
+    async fn list_events(
+        &self,
+        request: Request<ListEventsRequest>,
+    ) -> Result<Response<ListEventsResponse>, Status> {
+        self.state
+            .auth
+            .require(request.metadata(), Role::Operator)?;
+        let request = request.into_inner();
+        let limit = match request.limit {
+            0 => 200,
+            limit => usize::try_from(limit).unwrap_or(200).min(2_000),
+        };
+        let events = {
+            let store = self.state.store.lock().expect("store mutex poisoned");
+            if request.torrent_id != 0 {
+                crate::eventlog::list_torrent(&**store, request.torrent_id, limit)
+            } else if request.kind.trim().is_empty() {
+                crate::eventlog::list(&**store, limit)
+            } else {
+                crate::eventlog::list_kind(&**store, &request.kind, limit)
+            }
+        }
+        .into_iter()
+        .map(|entry| EventEntry {
+            seq: entry.seq,
+            at_unix: entry.at_unix,
+            kind: entry.kind,
+            torrent_id: entry.torrent_id,
+            name: entry.name,
+            from: entry.from,
+            to: entry.to,
+            detail: entry.detail,
+        })
+        .collect();
+        Ok(Response::new(ListEventsResponse { events }))
     }
 
     type WatchStream = Pin<Box<dyn Stream<Item = Result<WatchResponse, Status>> + Send + 'static>>;

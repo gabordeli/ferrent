@@ -15,10 +15,10 @@ use ferrent_protocol::client::connect;
 use ferrent_protocol::v1::watch_response::Event as WatchEvent;
 use ferrent_protocol::v1::{
     AddTorrentRequest, CreateLabelRequest, DeleteLabelRequest, GetConfigRequest, GetTorrentRequest,
-    ImportPreviewRequest, ImportStateRequest, Label as ProtoLabel, ListLabelsRequest,
-    ListTorrentsRequest, PauseTorrentRequest, RemoveTorrentRequest, ResumeTorrentRequest,
-    SetConfigRequest, SetFilePrioritiesRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
-    SortField, TorrentState, WatchRequest,
+    ImportPreviewRequest, ImportStateRequest, Label as ProtoLabel, ListEventsRequest,
+    ListLabelsRequest, ListTorrentsRequest, PauseTorrentRequest, RemoveTorrentRequest,
+    ResumeTorrentRequest, SetConfigRequest, SetFilePrioritiesRequest, SetTorrentLabelRequest,
+    SetTorrentLimitsRequest, SortField, TorrentState, WatchRequest,
 };
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -263,6 +263,63 @@ async fn session_add_paused_pauses_a_new_torrent() {
         torrent.pause_reasons & 1,
         0,
         "the global default is recorded as a user pause"
+    );
+
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn the_event_trace_records_an_add() {
+    let server = start_server("secret").await;
+    let mut client = connect(&server.uri(), &server.tls.cert_pem, "secret")
+        .await
+        .expect("connect");
+
+    let added = client
+        .add_torrent(AddTorrentRequest {
+            name: "traced-add".to_owned(),
+            metainfo: Vec::new(),
+            save_path: String::new(),
+            total_bytes: 42,
+            label: String::new(),
+            magnet: String::new(),
+            sequential: false,
+            resume_data: Vec::new(),
+        })
+        .await
+        .expect("add")
+        .into_inner();
+
+    let events = client
+        .list_events(ListEventsRequest {
+            limit: 10,
+            kind: String::new(),
+            torrent_id: added.id,
+        })
+        .await
+        .expect("list events")
+        .into_inner()
+        .events;
+    assert!(
+        events
+            .iter()
+            .any(|event| event.kind == "added" && event.name == "traced-add"),
+        "the trace keeps the add: {events:?}"
+    );
+
+    let only_moves = client
+        .list_events(ListEventsRequest {
+            limit: 10,
+            kind: "move".to_owned(),
+            torrent_id: added.id,
+        })
+        .await
+        .expect("list events")
+        .into_inner()
+        .events;
+    assert!(
+        only_moves.iter().all(|event| event.kind == "move"),
+        "the kind filter narrows the trace"
     );
 
     server.shutdown();

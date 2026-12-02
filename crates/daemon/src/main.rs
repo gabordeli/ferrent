@@ -190,6 +190,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let store: Box<dyn StateStore> = Box::new(store);
+    // The trace task follows the same engine stream as the mirror, so the
+    // subscription must exist before the sender moves into the state.
+    let event_log_rx = watch.subscribe();
     let state = Arc::new(AppState::new(
         engine,
         mirror,
@@ -201,6 +204,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         token,
         data_dir.clone(),
     ));
+    let _event_log = ferrent_daemon::eventlog::spawn_event_log(Arc::clone(&state), event_log_rx);
     // The token file's token is the built-in admin; configured users add
     // their own identities and roles on top of it.
     if !auth_users.is_empty() {

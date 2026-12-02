@@ -7,18 +7,19 @@ use ferrent_protocol::client::{AuthClient, connect as protocol_connect};
 use ferrent_protocol::tls::fingerprint_from_pem;
 use ferrent_protocol::v1::{
     AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest, CreateUserRequest,
-    DeleteLabelRequest, DeleteUserRequest, ForceAnnounceRequest, GetAutoAddStatusRequest,
-    GetConfigRequest, GetDisksRequest, GetHookStatusRequest, GetNotificationStatusRequest,
-    GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest, GetStatusRequest,
-    GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest, GetWebSeedsRequest,
-    ImportPreviewRequest, ImportStateRequest, ImportStateResponse, ImportTorrentEntry, Label,
-    LabelEntry, ListAuditRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest,
-    PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest, RemoveTrackerRequest,
-    RenameTorrentFileRequest, RotateUserTokenRequest, RssPreviewItem, ScanAutoAddRequest,
-    SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest,
-    SetWebSeedsRequest, SortField, TestListenPortRequest, Torrent, TorrentFile, TorrentPeer,
-    TorrentTracker, UpdateLabelRequest,
+    DeleteLabelRequest, DeleteUserRequest, EventEntry, ForceAnnounceRequest,
+    GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest, GetHookStatusRequest,
+    GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest,
+    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest,
+    GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, ImportStateResponse,
+    ImportTorrentEntry, Label, LabelEntry, ListAuditRequest, ListEventsRequest, ListLabelsRequest,
+    ListTorrentsRequest, ListUsersRequest, PreviewRssFeedRequest, RecheckTorrentRequest,
+    RefreshBlocklistRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
+    RotateUserTokenRequest, RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest,
+    SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
+    SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
+    SortField, TestListenPortRequest, Torrent, TorrentFile, TorrentPeer, TorrentTracker,
+    UpdateLabelRequest,
 };
 
 use crate::config::ServerProfile;
@@ -360,6 +361,25 @@ pub struct StatsSnapshot {
     pub uptime_secs: i64,
     pub download_rate: u64,
     pub upload_rate: u64,
+}
+
+/// The daemon's durable event trace for one torrent, newest first.
+pub async fn events(
+    client: &AuthClient,
+    torrent_id: u64,
+    limit: u32,
+) -> Result<Vec<EventEntry>, String> {
+    let mut client = client.clone();
+    let response = client
+        .list_events(ListEventsRequest {
+            limit,
+            kind: String::new(),
+            torrent_id,
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(response.events)
 }
 
 /// Fetches the session totals.

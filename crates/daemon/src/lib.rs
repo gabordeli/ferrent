@@ -12,6 +12,7 @@ pub mod compat;
 pub mod config;
 pub mod control;
 pub mod diskguard;
+pub mod eventlog;
 pub mod events;
 pub mod hooks;
 pub mod labels;

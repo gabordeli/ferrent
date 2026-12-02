@@ -436,6 +436,25 @@ A naplózott módosító műveletek, a legújabb elöl (alap: 20, szerver-plafon
 és a szerepét. `--json`: `{"entries":[{"at_unix","actor","role","action",
 "target"}]}`.
 
+### `ferrent-cli events [--limit N] [--kind K] [--id ID]`
+
+```text
+$ ferrent-cli events --limit 5
+12-02 11:04:12  state       1755  checking -> seeding
+12-02 11:04:10  move        1755  /mnt/usbhdd2/_progress -> /mnt/usbhdd3/xxx_pic
+12-02 11:03:58  recheck     1755  requested
+12-02 11:03:55  relocate    1755  /mnt/usbhdd2/xxx-for_seed -> /mnt/usbhdd3/xxx_pic  recheck
+12-02 11:03:51  added       1755  /mnt/usbhdd3/_progress
+```
+
+A daemon **tartós eseménynaplója** (redb-ring, a legújabb 5000 bejegyzés,
+restart után is megmarad), a legújabb elöl. Fajták: `state` (állapotváltás
+`from -> to`-val), `added`, `finished`, `removed`, `error`, `disk_low`,
+`disk_ok`, `move` (célmappa), `relocate`, `recheck`. A szűrők: `--kind`
+és `--id`; alap limit 40, szerver-plafon 2000. `--json`:
+`{"events":[{"seq","at_unix","kind","torrent_id","name","from","to",
+"detail"}]}`.
+
 ### `ferrent-cli notify test` / `ferrent-cli notify status`
 
 ```text

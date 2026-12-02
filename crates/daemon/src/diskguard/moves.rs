@@ -136,6 +136,15 @@ impl crate::rpc::AppState {
                     crate::persist::save_torrent_path(&mut **store, id, &persisted)
                 })
                 .await;
+                self.log_event(
+                    crate::eventlog::Entry::at("move", id, status.name.clone())
+                        .with_transition(
+                            &status.save_path.to_string_lossy(),
+                            &target.to_string_lossy(),
+                        )
+                        .with_detail("moved"),
+                    true,
+                );
                 MoveOutcome::Moved
             }
             Ok(Err(error)) => MoveOutcome::Failed(error.to_string()),

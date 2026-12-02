@@ -836,6 +836,19 @@ impl crate::rpc::AppState {
     /// Appends an event to the hook journal and enqueues its notifications.
     pub async fn publish_event(&self, event: crate::events::NewEvent) -> Result<HookEvent, String> {
         let stored = crate::hooks::record_event(Arc::clone(&self.store), event).await?;
+        self.log_event(
+            crate::eventlog::Entry::at(
+                stored.kind.as_str(),
+                stored.torrent_id,
+                stored.name.clone(),
+            )
+            .with_to(stored.kind.as_str())
+            .with_detail(match &stored.error {
+                Some(error) => error.clone(),
+                None => stored.save_path.clone(),
+            }),
+            true,
+        );
         let label = self
             .labels
             .lock()

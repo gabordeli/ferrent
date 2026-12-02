@@ -122,6 +122,8 @@ service Ferrent {
   rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
   // Recent mutating actions, newest first (operator).
   rpc ListAudit(ListAuditRequest) returns (ListAuditResponse);
+  // Durable runtime event trace, newest first (operator).
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
 }
 
 message GetNotificationStatusRequest {}
@@ -1125,4 +1127,34 @@ message ListAuditRequest {
 
 message ListAuditResponse {
   repeated AuditEntry entries = 1;
+}
+
+// One entry of the daemon's durable runtime event trace.
+message EventEntry {
+  uint64 seq = 1;
+  int64 at_unix = 2;
+  // state, added, finished, removed, error, disk_low, disk_ok, move,
+  // relocate, recheck.
+  string kind = 3;
+  uint64 torrent_id = 4;
+  string name = 5;
+  // Previous state for a transition; empty when there is none.
+  string from = 6;
+  // New state, move target or the action that triggered the entry.
+  string to = 7;
+  // Save path, error text or target folder.
+  string detail = 8;
+}
+
+message ListEventsRequest {
+  // Newest entries to return; 0 means the server default of 200.
+  uint32 limit = 1;
+  // Optional kind filter ("state", "move", ...); empty means every kind.
+  string kind = 2;
+  // Optional torrent id; 0 means every torrent.
+  uint64 torrent_id = 3;
+}
+
+message ListEventsResponse {
+  repeated EventEntry events = 1;
 }

@@ -15,12 +15,12 @@ use ferrent_protocol::v1::{
     GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest,
     GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentRequest,
     GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest, ImportStateResponse, Label,
-    ListAuditRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest, MoveTorrentRequest,
-    PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest,
-    RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
-    RenameTorrentFileRequest, ResumeTorrentRequest, RotateUserTokenRequest, ScanAutoAddRequest,
-    SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
+    ListAuditRequest, ListEventsRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest,
+    MoveTorrentRequest, PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection,
+    RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
+    RemoveTrackerRequest, RenameTorrentFileRequest, ResumeTorrentRequest, RotateUserTokenRequest,
+    ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest,
+    SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
     SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest, SortField,
     TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
@@ -360,6 +360,18 @@ enum Command {
         /// Number of entries to show (server default: 50).
         #[arg(long, default_value_t = 20)]
         limit: u32,
+    },
+    /// Durable runtime events (state changes, moves, errors), newest first.
+    Events {
+        /// Number of entries to show (server default: 200).
+        #[arg(long, default_value_t = 40)]
+        limit: u32,
+        /// Only this kind ("state", "move", "relocate", "recheck", ...).
+        #[arg(long)]
+        kind: Option<String>,
+        /// Only this torrent id.
+        #[arg(long)]
+        id: Option<u64>,
     },
     /// Users and roles: list, add, password, role, token, delete.
     User {
@@ -1979,6 +1991,63 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     println!(
                         "{:<10} {:<10} {:<14} {}",
                         entry.action, entry.actor, entry.role, entry.target
+                    );
+                }
+            }
+        }
+        Command::Events { limit, kind, id } => {
+            let events = client
+                .list_events(ListEventsRequest {
+                    limit,
+                    kind: kind.unwrap_or_default(),
+                    torrent_id: id.unwrap_or(0),
+                })
+                .await?
+                .into_inner()
+                .events;
+            if json {
+                let events: Vec<_> = events
+                    .iter()
+                    .map(|event| {
+                        json!({
+                            "seq": event.seq,
+                            "at_unix": event.at_unix,
+                            "kind": event.kind,
+                            "torrent_id": event.torrent_id,
+                            "name": event.name,
+                            "from": event.from,
+                            "to": event.to,
+                            "detail": event.detail,
+                        })
+                    })
+                    .collect();
+                output::print_json(&json!({ "events": events }));
+            } else if events.is_empty() {
+                println!("no recorded events");
+            } else {
+                for event in &events {
+                    let at = chrono::DateTime::from_timestamp(event.at_unix, 0)
+                        .map(|time| {
+                            time.with_timezone(&chrono::Local)
+                                .format("%m-%d %H:%M:%S")
+                                .to_string()
+                        })
+                        .unwrap_or_else(|| event.at_unix.to_string());
+                    let change = if event.from.is_empty() {
+                        event.to.clone()
+                    } else {
+                        format!("{} -> {}", event.from, event.to)
+                    };
+                    println!(
+                        "{at}  {:<9} {:>6}  {:<28} {}",
+                        event.kind,
+                        event.torrent_id,
+                        change,
+                        if event.detail.is_empty() {
+                            event.name.clone()
+                        } else {
+                            format!("{}  {}", event.name, event.detail)
+                        }
                     );
                 }
             }
