@@ -4,39 +4,39 @@ Hash: SHA512
 Architectures: amd64 arm64
 Codename: stable
 Components: main
-Date: Wed, 02 Dec 2026 15:45:04 +0000
+Date: Wed, 02 Dec 2026 16:12:37 +0000
 Description: Ferrent BitTorrent daemon packages
 Label: Ferrent
 Origin: Ferrent
 Suite: stable
 MD5Sum:
- 51d70a9636eb2c8398ae16f369308130              192 Release
+ ec90fec494ab62f7ad10a361051cd96c              192 Release
  9fe0ba2cac53683ae0406817381f1262             1409 main/binary-amd64/Packages
  b6f1670e239a5970f8caaf715eec894b              697 main/binary-amd64/Packages.gz
  e0ab08dd9e6a6543bca0599625dea996              751 main/binary-arm64/Packages
  2643569d3b6c209e5088ce053d3da05c              507 main/binary-arm64/Packages.gz
 SHA1:
- e97da21bbc03c83bebc1a5cc88c13e9ef6430d25              192 Release
+ e4926390d79cafbd46544fb126e82d149ed2fab3              192 Release
  af650af819f19c51eaea2413f019c70ce89f8044             1409 main/binary-amd64/Packages
  65063865484d5aac2de01959f85292d613f011d8              697 main/binary-amd64/Packages.gz
  666a09f98bc22b6b440bad60e64b9ce965c1147a              751 main/binary-arm64/Packages
  057df23b2e870d0a654e7d8ee37ba41723196224              507 main/binary-arm64/Packages.gz
 SHA256:
- 30fde01820565f2a50fb8ff1e57846d95a3769c0a625f2baa7fe4ef745b0dd8e              192 Release
+ f58e95f2b4d25fdad1a1ec1489eb872a32686ddffa379b8d298e2400d5b74c1c              192 Release
  1f963ffbbda6783518bfbfd651953bf9dc593691ad6b7f773b886a4a47b78497             1409 main/binary-amd64/Packages
  9ca74ffca37dcbea0642288ac6290e5692b7ac0f297f5edf39bb4522466d7f06              697 main/binary-amd64/Packages.gz
  c6557d5ff14d994b26fda1535a9d691e6aa1a51f824bb6fc24061f558b75a70a              751 main/binary-arm64/Packages
  a9df26885bc078aa18a15cf5e43f947c1552825de7eb9df305edd56d5977b967              507 main/binary-arm64/Packages.gz
 SHA512:
- 186313fec84a16052afb0a53918cd79985710697dac0d43f286bae9f2870f5315f873032e7ced628c5063076d4b1cb2968fb72498b3e1bbfbd22e9c8c914142e              192 Release
+ 707d65d00c71d11ee1e5959d68efd2d0e3091951d78733f07b105453e39c2e7978d4157ac23126f6d0f43582fe8498a96130793e65605174072f491e70f5ef57              192 Release
  491359f9ae02024ec1b2f3d333a3680b02a86fdabf420c39aa90f2734d826cf0ac57ac0fb2e3bc0e6f6f5699868a02cf264e10a2b83d1335c5f573effefa576e             1409 main/binary-amd64/Packages
  295c4574f412474748ba113f96998c6866c4fc5f666862674eef78f398c754c1cc25b90ed259ba0d7f7b638fec51aff25e1afc0b7a5cb85546742829a3b0f802              697 main/binary-amd64/Packages.gz
  c23c124ad65241be2cfff0046b8fb7b310ffefff20ec2f6ed68633c14d0ac72a56f431ed0ca8bcecd240a8a0c5d69a43b4e9f1ace7aadf1a6936d52d5774a1d9              751 main/binary-arm64/Packages
  89b2a83c4c3f232793728d0d453fdd1debda73feaae6e508b0edb599a87dc0aff64390b34d7076c2ded82cc5c98e9b67c92d524d672a8b92d6942e634ed7163b              507 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQQ+AoyKRSHBKJEXzL4fnOtcC7GkMQUCaxA9AgAKCRAfnOtcC7Gk
-MR6oAP4thdqCuS29GIBvWDf+UNe1rumYnohXuYE/yYOzYO1xWgEAmWKXbi6xbAHC
-cXvcwmljVvDu5kwlW6jssx0eZYk6Igg=
-=rcCM
+iHUEARYKAB0WIQQ+AoyKRSHBKJEXzL4fnOtcC7GkMQUCaxBDdgAKCRAfnOtcC7Gk
+MWTbAP42U9hwRM5f813SxaduoQyG469WgnVLYa7YSoexJ04bzgD/WpaLwcBqmrZH
+7LhZ2KuEuXoS6OWocy9CVMct5dIYSAQ=
+=UKEl
 -----END PGP SIGNATURE-----
