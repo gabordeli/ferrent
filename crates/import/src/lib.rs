@@ -49,6 +49,8 @@ pub struct WatchDir {
 pub struct DeclaredLabel {
     pub name: String,
     pub color: String,
+    /// Where Deluge moved finished torrents of this label, if it did.
+    pub move_completed_path: Option<String>,
 }
 
 /// An Execute plugin command.
@@ -284,6 +286,20 @@ fn read_plugins(config_dir: &Path, warnings: &mut Vec<String>) -> Plugins {
                         .and_then(Json::as_str)
                         .unwrap_or("#2f81f7")
                         .to_owned(),
+                    // `move_completed` is the switch, the path alone can stay
+                    // behind from an earlier setup; only an enabled move counts.
+                    move_completed_path: label
+                        .get("move_completed_path")
+                        .and_then(Json::as_str)
+                        .map(str::trim)
+                        .filter(|path| !path.is_empty())
+                        .filter(|_| {
+                            label
+                                .get("move_completed")
+                                .and_then(Json::as_bool)
+                                .unwrap_or(true)
+                        })
+                        .map(str::to_owned),
                     name: name.to_owned(),
                 });
             }
@@ -410,6 +426,15 @@ mod tests {
             "Deluge stores the settings only, so the color falls back to the default"
         );
         assert_eq!(report.plugins.labels[1].color, "#21c55d");
+        assert_eq!(
+            report.plugins.labels[0].move_completed_path.as_deref(),
+            Some("/srv/movies"),
+            "an enabled move keeps Deluge's completion target"
+        );
+        assert_eq!(
+            report.plugins.labels[1].move_completed_path, None,
+            "a disabled move drops the path even when one is stored"
+        );
         assert_eq!(report.plugins.watch_dirs.len(), 1);
         assert_eq!(
             report.plugins.watch_dirs[0].label.as_deref(),
@@ -492,7 +517,9 @@ mod tests {
     "labels": {
         "movies": {
             "name": "movies",
-            "color": "#112233"
+            "color": "#112233",
+            "move_completed": true,
+            "move_completed_path": "/srv/movies"
         }
     },
     "torrent_labels": {}
@@ -508,6 +535,10 @@ mod tests {
         assert_eq!(plugins.labels.len(), 1);
         assert_eq!(plugins.labels[0].name, "movies");
         assert_eq!(plugins.labels[0].color, "#112233");
+        assert_eq!(
+            plugins.labels[0].move_completed_path.as_deref(),
+            Some("/srv/movies")
+        );
     }
 
     #[test]

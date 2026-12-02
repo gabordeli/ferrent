@@ -741,22 +741,39 @@ impl Ferrent for FerrentService {
         // A torrent can only be added under an existing label, so the
         // declared ones are created first. `create_label` upserts, so the
         // "created" count comes from what was there before the loop.
-        let existing: std::collections::BTreeSet<String> = {
+        let existing: std::collections::BTreeMap<String, ProtoLabel> = {
             let state = self.state.labels.lock().expect("label state poisoned");
-            state.list().into_iter().map(|label| label.name).collect()
+            state
+                .list()
+                .into_iter()
+                .map(|label| (label.name.clone(), label_to_proto(&label)))
+                .collect()
         };
         let mut labels_created = 0u32;
         for label in &report.plugins.labels {
+            // The source may declare a label without a move target; an
+            // existing one in Ferrent is then kept instead of being cleared.
+            let move_completed_path = label
+                .move_completed_path
+                .clone()
+                .or_else(|| {
+                    existing
+                        .get(&label.name)
+                        .map(|label| label.move_completed_path.clone())
+                        .filter(|path| !path.is_empty())
+                })
+                .unwrap_or_default();
             let mut create = Request::new(CreateLabelRequest {
                 label: Some(ProtoLabel {
                     name: label.name.clone(),
                     color: label.color.clone(),
+                    move_completed_path,
                     ..ProtoLabel::default()
                 }),
             });
             *create.metadata_mut() = metadata.clone();
             match self.create_label(create).await {
-                Ok(_) if !existing.contains(&label.name) => labels_created += 1,
+                Ok(_) if !existing.contains_key(&label.name) => labels_created += 1,
                 Ok(_) => {}
                 Err(error) if error.code() == tonic::Code::AlreadyExists => {}
                 Err(error) => warnings.push(format!("label {}: {error}", label.name)),

@@ -695,6 +695,30 @@ async fn deluge_import_previews_then_commits_paused() {
         imported.labels_created, 2,
         "the declared labels come with the import"
     );
+    let imported_labels = client
+        .list_labels(ListLabelsRequest::default())
+        .await
+        .expect("list labels")
+        .into_inner()
+        .labels;
+    let find_label = |name: &str| {
+        imported_labels
+            .iter()
+            .filter_map(|entry| entry.label.as_ref())
+            .find(|label| label.name == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("label {name} exists"))
+    };
+    assert_eq!(
+        find_label("movies").move_completed_path,
+        "/srv/movies",
+        "Deluge's move target comes with the label"
+    );
+    assert_eq!(
+        find_label("music").move_completed_path,
+        "",
+        "a disabled move leaves the target empty"
+    );
 
     // The same directory again: everything is deduplicated by info hash.
     let again = client

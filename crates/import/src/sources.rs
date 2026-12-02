@@ -149,6 +149,7 @@ fn scan_utorrent(source: &UTorrent) -> Result<Report, String> {
                 .map(|name| DeclaredLabel {
                     name,
                     color: "#2f81f7".to_owned(),
+                    move_completed_path: None,
                 })
                 .collect(),
             ..Plugins::default()
