@@ -658,6 +658,21 @@ impl Ferrent for FerrentService {
             self.with_engine(move |engine| engine.set_sequential(id, true))
                 .await?;
         }
+        // `[session] add_paused` covers every add path: a manual add, an RSS
+        // item and AutoAdd all pass through here or mirror this rule.
+        if config.session.add_paused && !duplicate {
+            if let Err(error) = self.pause_imported(id).await {
+                let event =
+                    crate::events::NewEvent::new(crate::events::EventKind::Error, id, name.clone())
+                        .with_error(Some(format!(
+                            "pausing after add failed: {}",
+                            error.message()
+                        )));
+                if let Err(error) = self.state.publish_event(event).await {
+                    eprintln!("hook journal: {error}");
+                }
+            }
+        }
         Ok(Response::new(AddTorrentResponse { id, duplicate }))
     }
 
@@ -2875,7 +2890,7 @@ mod tests {
         config
             .apply_toml(
                 &format!(
-                    "[[autoadd]]\npath = {:?}\nlabel = \"movies\"\n",
+                    "[[autoadd]]\npath = {:?}\nlabel = \"movies\"\n\n[session]\nadd_paused = true\n",
                     watch.display().to_string()
                 ),
                 0,
@@ -2924,6 +2939,24 @@ mod tests {
             .expect("scan")
             .into_inner();
         assert_eq!(totals.added, 1, "{totals:?}");
+        let (added_id, engine_state) = {
+            let engine = state.engine.lock().expect("engine mutex poisoned");
+            let status = engine.list().into_iter().next().expect("torrent");
+            (status.id, status.state)
+        };
+        assert_eq!(
+            engine_state,
+            ferrent_engine::TorrentState::Paused,
+            "a watch dir without add_paused inherits [session] add_paused"
+        );
+        assert!(
+            state
+                .control
+                .lock()
+                .expect("pause control mutex poisoned")
+                .is_paused(added_id),
+            "the inherited pause is recorded as a user pause"
+        );
 
         let status = service
             .get_auto_add_status(authorized(GetAutoAddStatusRequest {}))

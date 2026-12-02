@@ -548,6 +548,9 @@ pub struct SessionConfig {
     pub active_limit: u32,
     /// Treat newly added torrents as complete without an initial file check.
     pub seed_mode: bool,
+    /// Add every new torrent paused: manual adds, RSS items and AutoAdd.
+    /// A watch directory can override this with its own `add_paused`.
+    pub add_paused: bool,
     /// Trackers added to torrents whose metainfo carries no announce URL.
     /// Existing lists are never overwritten.
     pub default_trackers: Vec<String>,
@@ -1082,6 +1085,14 @@ mod tests {
     }
 
     #[test]
+    fn session_add_paused_defaults_off_and_parses() {
+        let file = FileConfig::parse("").expect("empty config");
+        assert!(!file.session.add_paused, "adding paused is opt-in");
+        let file = FileConfig::parse("[session]\nadd_paused = true\n").expect("session config");
+        assert!(file.session.add_paused);
+    }
+
+    #[test]
     fn a_parse_error_names_the_file_and_the_section() {
         // FERRENT-8: `encryption` written at the document root. The hint
         // used to be a hand-kept list and it missed this key.
@@ -1253,7 +1264,11 @@ add_paused = true
         assert_eq!(file.autoadd.len(), 2);
         assert_eq!(file.autoadd[0].label.as_deref(), Some("movies"));
         assert_eq!(file.autoadd[0].on_success, crate::autoadd::OnSuccess::Move);
-        assert!(file.autoadd[1].add_paused);
+        assert_eq!(
+            file.autoadd[0].add_paused, None,
+            "a watch dir without add_paused inherits the session default"
+        );
+        assert_eq!(file.autoadd[1].add_paused, Some(true));
         assert_eq!(
             file.autoadd[1].on_success,
             crate::autoadd::OnSuccess::Delete

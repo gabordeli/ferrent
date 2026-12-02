@@ -314,6 +314,7 @@
 "127.0.0.1:50051 (default)" = "127.0.0.1:50051 (alap)"
 "daemon default" = "daemon alapértelmezés"
 "Treat newly added torrents as complete (seed mode)" = "Az új torrentek késznek számítanak (seed mód)"
+"Add new torrents paused" = "Új torrentek hozzáadása szüneteltetve"
 "Apply the configured active limits (queue)" = "A beállított aktív limitek érvényesek (sor)"
 "Daemon paths and bind address; changes apply on restart." = "Daemon-útvonalak és kötési cím; a változás újraindításkor lép életbe."
 "Engine limits; changes apply as soon as they are saved." = "Motorlimitek; a változás mentéskor azonnal életbe lép."

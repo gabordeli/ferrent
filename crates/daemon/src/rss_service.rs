@@ -413,13 +413,14 @@ impl AppState {
             reason: error.to_string(),
         })??;
 
+        let paused = config.session.add_paused;
         let persisted = PersistedTorrent {
             id,
             name,
             save_path,
             metainfo,
             resume_data: None,
-            paused_by_user: false,
+            paused_by_user: paused,
             label: if label.is_empty() { None } else { Some(label) },
         };
         let store = Arc::clone(&self.store);
@@ -434,6 +435,24 @@ impl AppState {
         .map_err(|error| EngineError::Rejected {
             reason: error.to_string(),
         })?;
+        if paused {
+            self.control
+                .lock()
+                .expect("pause control mutex poisoned")
+                .set_user(id, true);
+            let engine = Arc::clone(&self.engine);
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut engine = engine.lock().expect("engine mutex poisoned");
+                crate::rpc::pause_settled(&mut **engine, id)
+            })
+            .await;
+            let store = Arc::clone(&self.store);
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut store = store.lock().expect("state store mutex poisoned");
+                persist::save_paused(&mut **store, id, true)
+            })
+            .await;
+        }
         Ok(id)
     }
 }

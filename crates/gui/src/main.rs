@@ -253,6 +253,7 @@ enum Message {
     RssLoaded(Result<Vec<ferrent_protocol::v1::RssFeed>, String>),
     SettingsField(ConfigField, String),
     SettingsSeedMode(bool),
+    SettingsAddPaused(bool),
     SettingsNetworkFlag(settings::NetworkFlag, bool),
     SettingsRefreshBlocklist,
     BlocklistRefreshed(Result<u32, String>),
@@ -1364,6 +1365,10 @@ impl App {
             }
             Message::SettingsSeedMode(value) => {
                 self.settings.form.seed_mode = value;
+                Task::none()
+            }
+            Message::SettingsAddPaused(value) => {
+                self.settings.form.add_paused = value;
                 Task::none()
             }
             Message::SettingsRefreshBlocklist => {
@@ -4287,6 +4292,10 @@ impl App {
             .on_toggle(Message::SettingsSeedMode)
             .size(14)
             .text_size(12),
+            checkbox(i18n::t("Add new torrents paused"), form.add_paused)
+                .on_toggle(Message::SettingsAddPaused)
+                .size(14)
+                .text_size(12),
             checkbox(
                 i18n::t("Apply the configured active limits (queue)"),
                 form.queue_enabled

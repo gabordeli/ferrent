@@ -177,6 +177,7 @@ pub struct ConfigForm {
     pub active_seeds: String,
     pub active_limit: String,
     pub seed_mode: bool,
+    pub add_paused: bool,
     pub queue_enabled: bool,
     pub proxy_type: String,
     pub proxy_host: String,
@@ -225,6 +226,7 @@ impl Default for ConfigForm {
             active_seeds: "0".to_owned(),
             active_limit: "0".to_owned(),
             seed_mode: false,
+            add_paused: false,
             queue_enabled: true,
             proxy_type: String::new(),
             proxy_host: String::new(),
@@ -288,6 +290,7 @@ impl ConfigForm {
             active_seeds: number("session", "active_seeds"),
             active_limit: number("session", "active_limit"),
             seed_mode: flag("session", "seed_mode", false),
+            add_paused: flag("session", "add_paused", false),
             queue_enabled: flag("queue", "enabled", true),
             proxy_type: section_text("network", "proxy_type"),
             proxy_host: section_text("network", "proxy_host"),
@@ -461,6 +464,7 @@ impl ConfigForm {
             )?;
         }
         set_bool(&mut doc, "session", "seed_mode", self.seed_mode);
+        set_bool(&mut doc, "session", "add_paused", self.add_paused);
         set_bool(&mut doc, "queue", "enabled", self.queue_enabled);
         set_number(
             &mut doc,
@@ -3037,6 +3041,20 @@ mod tests {
         assert_eq!(form, ConfigForm::default());
         assert!(form.queue_enabled, "the daemon defaults the queue to on");
         assert!(!form.seed_mode);
+        assert!(!form.add_paused, "adding paused is opt-in");
+    }
+
+    #[test]
+    fn add_paused_survives_a_document_roundtrip() {
+        let form = ConfigForm::from_toml("[session]\nadd_paused = true\n").expect("config");
+        assert!(form.add_paused);
+        let rendered = form.render("").expect("render");
+        assert!(rendered.contains("add_paused = true"), "{rendered}");
+        assert!(
+            ConfigForm::from_toml(&rendered)
+                .expect("reparse")
+                .add_paused
+        );
     }
 
     #[test]

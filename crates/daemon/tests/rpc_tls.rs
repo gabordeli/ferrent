@@ -216,6 +216,59 @@ async fn tls_auth_and_crud() {
 }
 
 #[tokio::test]
+async fn session_add_paused_pauses_a_new_torrent() {
+    let server = start_server("secret").await;
+    let mut client = connect(&server.uri(), &server.tls.cert_pem, "secret")
+        .await
+        .expect("connect");
+
+    let initial = client
+        .get_config(GetConfigRequest {})
+        .await
+        .expect("get config")
+        .into_inner();
+    client
+        .set_config(SetConfigRequest {
+            toml: "[session]\nadd_paused = true\n".to_owned(),
+            revision: initial.revision,
+        })
+        .await
+        .expect("set config");
+
+    let added = client
+        .add_torrent(AddTorrentRequest {
+            name: "paused-by-default".to_owned(),
+            metainfo: Vec::new(),
+            save_path: "/tmp".to_owned(),
+            total_bytes: 123,
+            label: String::new(),
+            magnet: String::new(),
+            sequential: false,
+            resume_data: Vec::new(),
+        })
+        .await
+        .expect("add")
+        .into_inner();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let torrent = client
+        .get_torrent(GetTorrentRequest { id: added.id })
+        .await
+        .expect("get torrent")
+        .into_inner()
+        .torrent
+        .expect("torrent");
+    assert_eq!(torrent.state, TorrentState::Paused as i32);
+    assert_ne!(
+        torrent.pause_reasons & 1,
+        0,
+        "the global default is recorded as a user pause"
+    );
+
+    server.shutdown();
+}
+
+#[tokio::test]
 async fn label_crud_assignment_and_filter() {
     let server = start_server("secret").await;
     let mut client = connect(&server.uri(), &server.tls.cert_pem, "secret")

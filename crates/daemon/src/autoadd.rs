@@ -44,7 +44,8 @@ pub struct WatchDir {
     pub save_path: Option<PathBuf>,
     /// Label assigned to every torrent from this folder.
     pub label: Option<String>,
-    pub add_paused: bool,
+    /// Pause the added torrents; `None` inherits `[session] add_paused`.
+    pub add_paused: Option<bool>,
     pub on_success: OnSuccess,
     /// Destination for [`OnSuccess::Move`].
     pub move_to: Option<PathBuf>,
@@ -60,7 +61,7 @@ impl Default for WatchDir {
             enabled: true,
             save_path: None,
             label: None,
-            add_paused: false,
+            add_paused: None,
             on_success: OnSuccess::Delete,
             move_to: None,
             min_free_bytes: 0,
@@ -877,6 +878,7 @@ impl crate::rpc::AppState {
         let mut duplicates = 0_u32;
         let mut errors: Vec<String> = Vec::new();
         let mut warnings: Vec<String> = Vec::new();
+        let add_paused = watch.add_paused.unwrap_or(config.session.add_paused);
         for source in sources {
             let specs: Vec<(String, u64, ferrent_engine::TorrentSource)> = match source {
                 Source::Torrent {
@@ -905,10 +907,7 @@ impl crate::rpc::AppState {
                     save_path: save_path.clone(),
                     resume_data: None,
                 };
-                match self
-                    .add_source(spec, watch.add_paused, watch.label.clone())
-                    .await
-                {
+                match self.add_source(spec, add_paused, watch.label.clone()).await {
                     Ok(outcome) => {
                         if outcome.duplicate {
                             duplicates = duplicates.saturating_add(1);

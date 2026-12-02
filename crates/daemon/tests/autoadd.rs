@@ -51,7 +51,7 @@ impl Fixture {
         if let Some(label) = &watch.label {
             toml.push_str(&format!("label = {label:?}\n"));
         }
-        if watch.add_paused {
+        if watch.add_paused.unwrap_or(false) {
             toml.push_str("add_paused = true\n");
         }
         if watch.min_free_bytes > 0 {
@@ -244,7 +244,7 @@ async fn magnet_lines_add_paused_torrents_with_the_label() {
         "magnet",
         WatchDir {
             label: Some("movies".to_owned()),
-            add_paused: true,
+            add_paused: Some(true),
             enabled: true,
             ..WatchDir::default()
         },
