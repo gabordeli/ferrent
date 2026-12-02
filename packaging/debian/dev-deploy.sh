@@ -180,8 +180,10 @@ restore_pause() {
         return
     fi
     log "re-pausing $(wc -w <<<"$missing") torrent(s) the restart re-activated"
+    # The daemon binds the LAN address, not localhost; the earlier probe in
+    # do_build picked the working URL, so reuse it here.
     printf '%s\n' $missing | ssh -o BatchMode=yes "$host" \
-        "export FERRENT_SERVER=https://localhost:50051 FERRENT_CA=/var/lib/ferrent/tls-cert.pem; export FERRENT_TOKEN=\$(cat /etc/ferrent/token); xargs -P 8 -n 1 ferrent-cli pause"
+        "export FERRENT_SERVER=https://$api_host:50051 FERRENT_CA=/var/lib/ferrent/tls-cert.pem; export FERRENT_TOKEN=\$(cat /etc/ferrent/token); xargs -P 8 -n 1 ferrent-cli pause"
     log "pause state now $(wc -w <<<"$(snapshot | paused_ids)") paused"
 }
 
