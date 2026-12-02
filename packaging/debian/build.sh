@@ -105,7 +105,7 @@ COPY packaging/debian/toolchain-aarch64.cmake /tmp/toolchain-aarch64.cmake
 
 # Static libtorrent: its pkg-config file then carries ssl and zlib only, so
 # the daemon has no libtorrent runtime dependency.
-RUN curl -sSL -o /tmp/lt.tar.gz \\
+RUN curl -sSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 -o /tmp/lt.tar.gz \\
       https://github.com/arvidn/libtorrent/releases/download/v$LT_VERSION/libtorrent-rasterbar-$LT_VERSION.tar.gz \\
  && tar -xzf /tmp/lt.tar.gz -C /tmp \\
  && cmake -S /tmp/libtorrent-rasterbar-$LT_VERSION -B /tmp/lt-build \\
