@@ -1125,6 +1125,9 @@ impl crate::rpc::AppState {
                 crate::rpc::pause_settled(&mut **engine, id)
             })
             .await;
+            // The engine changes on pause; the table reads the mirror, and
+            // libtorrent does not always announce a pause it was told to make.
+            let _ = self.refresh_mirror(vec![id]).await;
         }
 
         Ok(AddOutcome {

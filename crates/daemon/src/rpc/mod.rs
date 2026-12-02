@@ -2957,6 +2957,12 @@ mod tests {
                 .is_paused(added_id),
             "the inherited pause is recorded as a user pause"
         );
+        state.mirror.publish();
+        assert_eq!(
+            state.mirror.get(added_id).expect("mirrored").state,
+            ferrent_engine::TorrentState::Paused,
+            "the table must follow the engine into the paused state"
+        );
 
         let status = service
             .get_auto_add_status(authorized(GetAutoAddStatusRequest {}))

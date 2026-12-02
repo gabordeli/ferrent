@@ -452,6 +452,7 @@ impl AppState {
                 persist::save_paused(&mut **store, id, true)
             })
             .await;
+            let _ = self.refresh_mirror(vec![id]).await;
         }
         Ok(id)
     }
