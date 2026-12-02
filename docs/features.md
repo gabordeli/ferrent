@@ -22,13 +22,20 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
 - **Queue:** szerveroldali sorrend, aktív letöltés/seed limitekkel;
   a `queue` szakasz kapcsolható.
 - **DiskGuard:** zónák (library) + staging mappák, szabadhely-kapu; a
-  letöltés a stagingbe megy, befejezéskor a zónába mozog.
+  letöltés a stagingbe megy, befejezéskor a zónába mozog. A címke saját
+  mozgatási célja (Deluge-import) is library-ként oldja fel a kezdő lemezt,
+  zóna nélkül is; a hiányzó staging mappa létrejön.
 - **Ütemező:** sávos (green/yellow/red) időzóna-kezeléssel, a sávok
   sebesség- és pause-szabályai a configban.
 - **RSS-figyelő:** feed poll, cím-regex szűrés, dedup, automatikus add;
   a GUI/CLI előnézetet kérhet (`PreviewRssFeed`).
 - **AutoAdd:** figyelt mappák, méret/mtime stabilitás, free-space gate,
-  label/move műveletek; a scanner állapota lekérdezhető.
+  label/move műveletek; a scanner állapota lekérdezhető. A hozzáadás
+  globálisan (`[session] add_paused`) vagy mappánként szüneteltetve megy,
+  info-hash szerint dedupálva.
+- **Esemény-trace:** tartós redb-ring (a legújabb 5000 bejegyzés)
+  állapotváltásokról, mozgatásokról, relocate-okról, recheckekről és
+  hook-eseményekről; `ListEvents` RPC, `ferrent-cli events`, GUI Activity.
 - **Hookok:** esemény (hozzáadva/befejezve/hiba) → parancs, timeout,
   napló (`GetHookStatus`).
 - **Értesítés:** webhook/Telegram outbox, újrapróbálkozás, dead-letter.
@@ -46,7 +53,7 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
 - Sor-menü: pause/resume/remove, recheck, fájlprioritás, címke, tracker-
   és web seed szerkesztés, áthelyezés, átnevezés.
 - Details fülek: Általános, Fájlok, Peer-ek, Trackerek, Statisztika,
-  Aktivitás.
+  Aktivitás (a daemon tartós esemény-trace-e a kiválasztott torrentre).
 - Szerverprofilok fingerprint pinninggel, `gui.toml` (0600).
 - Importálás oldal: Deluge forrás előnézettel, szüneteltetett hozzáadás.
 - Sötét/világos téma, magyar és angol UI.
@@ -94,17 +101,13 @@ a viselkedési korlátok a [limitations.md](limitations.md)-ben.
 - **Streaming** – HTTP stream letöltés közben (a sequential flag már van).
 - **Extractor** – automatikus kicsomagolás befejezés után.
 - **Torrent-név átnevezése** – a fájlnév-átnevezés kész, a torrent neve nem.
-- **Port-teszt / random port + UPnP mapping státusz** – a config kapcsolói
-  megvannak, a futásidejű visszajelzés nem.
-- **Darabtérkép** – a nézet kész (GUI *Darabok* fül, web canvas, `ferrent-cli pieces`);
-  a darabszintű **prioritás** (első/utolsó darab jelölő) még nincs, ezért a web
-  options panel jelölője nem perzisztál.
+- **Darabtérkép** – a nézet kész (GUI *Darabok* fül, web canvas, `ferrent-cli pieces`,
+  `#90`); a darabszintű **prioritás** (első/utolsó darab jelölő) még nincs,
+  ezért a web options panel jelölője nem perzisztál.
 - **SMTP e-mail értesítés** – webhook/Telegram/Web Push van, e-mail nincs
   (v1-ben nem cél).
 - **Prevent-suspend** – desktop-only, alacsony prioritás.
 - **Többoldalas kereső** – qBittorrent-szintű kényelem.
-- **In-app auto-update** – APT repó és NSIS telepítő van, önfrissítés
-  (telepítés) nincs; a GUI csak jelez, ha új verzió van.
 
 **Kliens-rés:**
 
