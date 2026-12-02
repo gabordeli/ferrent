@@ -1120,7 +1120,9 @@ impl crate::rpc::AppState {
             let engine = std::sync::Arc::clone(&self.engine);
             let _ = tokio::task::spawn_blocking(move || {
                 let mut engine = engine.lock().expect("engine mutex poisoned");
-                engine.pause(id)
+                // An auto-managed torrent can be resumed between the add and
+                // the pause; one call is not enough (same as the import).
+                crate::rpc::pause_settled(&mut **engine, id)
             })
             .await;
         }
