@@ -257,7 +257,19 @@ impl AppState {
         .await
         .map_err(|error| Status::internal(error.to_string()))?;
         for status in statuses {
-            self.mirror.apply(EngineEvent::Added(status));
+            // libtorrent does not always announce a flag-driven pause, so the
+            // refresh is the only place that sees the transition.
+            let previous = self.mirror.get(status.id).map(|torrent| torrent.state);
+            self.mirror.apply(EngineEvent::Added(status.clone()));
+            if let Some(previous) = previous {
+                if previous != status.state {
+                    self.log_event(
+                        crate::eventlog::Entry::at("state", status.id, status.name.clone())
+                            .with_transition(&previous.to_string(), &status.state.to_string()),
+                        false,
+                    );
+                }
+            }
         }
         Ok(())
     }
