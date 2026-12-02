@@ -1440,6 +1440,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                                 "match_trackers": label.match_trackers,
                                 "match_name": label.match_name,
                                 "torrents": entry.torrent_count,
+                                "download_path": entry.download_path,
                             })
                         })
                         .collect();

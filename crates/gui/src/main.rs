@@ -2932,14 +2932,29 @@ impl App {
     }
 
     /// Prefills the add form and opens the confirmation modal.
-    /// The staging folder of the label's filesystem, from the disk payload.
+    /// The staging folder of the label's filesystem, from the label payload
+    /// or, for an older daemon, from the disk zones.
     fn staging_for(&self, label: &str) -> Option<String> {
-        if label.trim().is_empty() {
+        let label = label.trim();
+        if label.is_empty() {
             return None;
+        }
+        if let Some(row) = self
+            .settings
+            .labels
+            .iter()
+            .find(|row| row.label.name.eq_ignore_ascii_case(label))
+        {
+            if !row.download_path.trim().is_empty() {
+                return Some(row.download_path.clone());
+            }
+            if let Some(staging) = self.staging_for_library(&row.label.move_completed_path) {
+                return Some(staging);
+            }
         }
         for disk in &self.disks {
             let library = disk.zones.iter().any(|zone| {
-                !zone.staging && zone.enabled && zone.label.eq_ignore_ascii_case(label.trim())
+                !zone.staging && zone.enabled && zone.label.eq_ignore_ascii_case(label)
             });
             if !library {
                 continue;
@@ -2949,6 +2964,25 @@ impl App {
             }
         }
         None
+    }
+
+    /// The staging zone of the filesystem that holds `library`.
+    fn staging_for_library(&self, library: &str) -> Option<String> {
+        let library = library.trim();
+        if library.is_empty() {
+            return None;
+        }
+        let library = std::path::Path::new(library);
+        self.disks
+            .iter()
+            .filter(|disk| library.starts_with(&disk.mount))
+            .max_by_key(|disk| disk.mount.len())
+            .and_then(|disk| {
+                disk.zones
+                    .iter()
+                    .find(|zone| zone.staging && zone.enabled)
+                    .map(|zone| zone.path.clone())
+            })
     }
 
     /// The library folder (final home) of `label`, when a zone defines one.
@@ -2989,6 +3023,9 @@ impl App {
             .unwrap_or_default()
             .to_owned();
         self.add_path = path.display().to_string();
+        if let Some(staging) = self.staging_for(&self.add_label) {
+            self.add_save_path = staging;
+        }
         self.refresh_add_hint();
         self.open_modal(Modal::AddTorrent);
     }

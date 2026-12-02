@@ -332,15 +332,15 @@ fn the_add_path_of_a_label_points_at_its_staging() {
     let resolved = store.resolved().expect("resolved");
 
     assert_eq!(
-        diskguard::paths::download_path(&resolved, "", "filmek").expect("staging"),
+        diskguard::paths::download_path(&resolved, "", "filmek", None).expect("staging"),
         staging
     );
     assert_eq!(
-        diskguard::paths::download_path(&resolved, "", "").expect("session"),
+        diskguard::paths::download_path(&resolved, "", "", None).expect("session"),
         base.join("downloads")
     );
     assert_eq!(
-        diskguard::paths::download_path(&resolved, "custom", "filmek").expect("explicit"),
+        diskguard::paths::download_path(&resolved, "custom", "filmek", None).expect("explicit"),
         base.join("downloads").join("custom")
     );
     assert_eq!(

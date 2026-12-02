@@ -6,7 +6,7 @@ import SelectionBar from "./SelectionBar.vue";
 
 beforeEach(() => setLocale("en"));
 
-const labels = [{ id: "movies", count: 2 }];
+const labels = [{ id: "movies", count: 2, download_path: "" }];
 
 function factory(overrides: Record<string, unknown> = {}) {
   return mount(SelectionBar, {

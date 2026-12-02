@@ -484,6 +484,9 @@ message Label {
 message LabelEntry {
   Label label = 1;
   uint32 torrent_count = 2;
+  // Resolved first save path for a new torrent of this label: the staging
+  // folder of the label's disk, or the session download directory.
+  string download_path = 3;
 }
 
 message ListLabelsRequest {}

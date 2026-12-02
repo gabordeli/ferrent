@@ -164,6 +164,18 @@ pub fn library_zone<'a>(zones: &'a [Zone], label: &str) -> Option<&'a Zone> {
     })
 }
 
+/// The library folder of a label: its zone when one is configured, else the
+/// label's own move-completed target (an imported label keeps its disk).
+#[must_use]
+pub fn library_path(zones: &[Zone], label: &str, move_path: Option<&Path>) -> Option<PathBuf> {
+    if let Some(zone) = library_zone(zones, label) {
+        return Some(zone.path.clone());
+    }
+    move_path
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+}
+
 /// Resolves a label to the staging folder of its filesystem.
 ///
 /// `device` returns the filesystem id (`st_dev`) of a path; it is injected so
@@ -175,8 +187,18 @@ pub fn resolve_staging_with(
 ) -> Result<PathBuf, ZoneError> {
     let library =
         library_zone(zones, label).ok_or_else(|| ZoneError::UnknownLabel(label.to_owned()))?;
+    resolve_staging_at_with(zones, label, &library.path, device)
+}
+
+/// Resolves the staging folder that shares a filesystem with `library`.
+pub fn resolve_staging_at_with(
+    zones: &[Zone],
+    label: &str,
+    library: &Path,
+    device: impl Fn(&Path) -> Option<u64>,
+) -> Result<PathBuf, ZoneError> {
     let library_device =
-        device(&library.path).ok_or_else(|| ZoneError::UnknownPath(library.path.clone()))?;
+        device(library).ok_or_else(|| ZoneError::UnknownPath(library.to_path_buf()))?;
     zones
         .iter()
         .find(|zone| zone.enabled && zone.staging && device(&zone.path) == Some(library_device))
@@ -190,6 +212,15 @@ pub fn resolve_staging_with(
 /// Resolves a label against the real filesystem.
 pub fn resolve_staging(zones: &[Zone], label: &str) -> Result<PathBuf, ZoneError> {
     resolve_staging_with(zones, label, super::storage::device_id)
+}
+
+/// Resolves the staging of an explicit library folder on the real filesystem.
+pub fn resolve_staging_at(
+    zones: &[Zone],
+    label: &str,
+    library: &Path,
+) -> Result<PathBuf, ZoneError> {
+    resolve_staging_at_with(zones, label, library, super::storage::device_id)
 }
 
 #[cfg(test)]

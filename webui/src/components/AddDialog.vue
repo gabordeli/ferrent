@@ -47,7 +47,12 @@ const initialLabel = stored(STORAGE_LABEL);
 const label = ref(
   props.labels.some((item) => item.id === initialLabel) ? initialLabel : "",
 );
-const downloadLocation = ref(stored(STORAGE_PATH) || props.defaultPath);
+function labelPath(id: string): string {
+  return props.labels.find((item) => item.id === id)?.download_path ?? "";
+}
+const downloadLocation = ref(
+  labelPath(label.value) || stored(STORAGE_PATH) || props.defaultPath,
+);
 const addPaused = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -55,6 +60,11 @@ const pickerOpen = ref(false);
 const closeButton = ref<HTMLButtonElement | null>(null);
 const dialogEl = ref<HTMLElement | null>(null);
 let releaseFocus: (() => void) | null = null;
+
+/** The label owns the initial disk: picking one moves the path with it. */
+function syncPathFromLabel(): void {
+  downloadLocation.value = labelPath(label.value) || props.defaultPath;
+}
 
 function resetPath(): void {
   store(STORAGE_PATH, "");
@@ -213,7 +223,7 @@ async function submit(): Promise<void> {
 
           <label class="field">
             <span>{{ t("add.label") }}</span>
-            <select v-model="label">
+            <select v-model="label" @change="syncPathFromLabel">
               <option value="">{{ t("add.noLabel") }}</option>
               <option v-for="item in labels" :key="item.id" :value="item.id">
                 {{ item.id }} ({{ item.count }})

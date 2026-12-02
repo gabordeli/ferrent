@@ -407,10 +407,26 @@ async fn add_torrent(
         Ok(config) => config,
         Err(error) => return Response::fail(500, &error.to_string()),
     };
+    let category_move_path = if category.trim().is_empty() {
+        None
+    } else {
+        state
+            .labels
+            .lock()
+            .expect("label state poisoned")
+            .get(&crate::labels::Label::normalize_name(&category))
+            .and_then(|label| label.move_completed_path.clone())
+            .filter(|path| !path.as_os_str().is_empty())
+    };
     // A configured category path is taken as-is: it is the operator's
     // decision, not something the label policy should re-derive.
     let save_path = if requested.is_empty() {
-        match crate::diskguard::paths::download_path(&config_resolved, "", &category) {
+        match crate::diskguard::paths::download_path(
+            &config_resolved,
+            "",
+            &category,
+            category_move_path.as_deref(),
+        ) {
             Ok(path) => path,
             Err(error) => return Response::fail(409, &error),
         }

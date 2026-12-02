@@ -1146,6 +1146,7 @@ pub async fn labels(
                 "download_rate_limit": label.download_rate_limit,
                 "upload_rate_limit": label.upload_rate_limit,
                 "torrent_count": entry.torrent_count,
+                "download_path": entry.download_path,
             })
         })
         .collect();

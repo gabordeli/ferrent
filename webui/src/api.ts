@@ -325,12 +325,18 @@ export function setSessionQueue(
 
 export async function getLabels(): Promise<Labels> {
   const [labels, status] = await Promise.all([
-    request<{ labels: { name: string; torrent_count: number }[] }>("/api/labels"),
+    request<{ labels: { name: string; torrent_count: number; download_path?: string }[] }>(
+      "/api/labels",
+    ),
     request<{ torrents: number }>("/api/status").catch(() => ({ torrents: 0 })),
   ]);
   const assigned = labels.labels.reduce((sum, label) => sum + label.torrent_count, 0);
   return {
-    labels: labels.labels.map((label) => ({ id: label.name, count: label.torrent_count })),
+    labels: labels.labels.map((label) => ({
+      id: label.name,
+      count: label.torrent_count,
+      download_path: label.download_path ?? "",
+    })),
     no_label: Math.max(0, status.torrents - assigned),
   };
 }

@@ -24,6 +24,8 @@ export interface TorrentList {
 export interface LabelInfo {
   id: string;
   count: number;
+  /// The daemon's resolved first save path for this label ("" = default).
+  download_path: string;
 }
 
 export interface Labels {

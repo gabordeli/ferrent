@@ -89,8 +89,8 @@ describe("AddDialog", () => {
   it("stores the path and label after a successful add", async () => {
     const wrapper = factory();
     await wrapper.get("textarea").setValue("magnet:?xt=urn:btih:abc");
-    await wrapper.get('input[type="text"]').setValue("/new/path");
     await wrapper.get("select").setValue("film");
+    await wrapper.get('input[type="text"]').setValue("/new/path");
 
     await button(wrapper, t("add.submit")).trigger("click");
     await flushPromises();
@@ -219,5 +219,37 @@ describe("AddDialog", () => {
 
     expect(wrapper.get('[role="alert"]').text()).toBe("boom");
     expect(wrapper.emitted("close")).toBeUndefined();
+  });
+
+  it("moves the path with the label that owns the disk", async () => {
+    const wrapper = factory({
+      labels: [
+        ...labels,
+        { id: "xxx-for-seed", count: 3, download_path: "/mnt/usbhdd3/_progress" },
+      ],
+    });
+
+    await wrapper.get("select").setValue("xxx-for-seed");
+    expect(
+      (wrapper.get('input[type="text"]').element as HTMLInputElement).value,
+    ).toBe("/mnt/usbhdd3/_progress");
+
+    await wrapper.get("select").setValue("");
+    expect(
+      (wrapper.get('input[type="text"]').element as HTMLInputElement).value,
+    ).toBe("/data/downloads");
+  });
+
+  it("opens on the stored label's disk", () => {
+    localStorage.setItem("mobileui.add.label", "xxx-for-seed");
+    const wrapper = factory({
+      labels: [
+        { id: "xxx-for-seed", count: 3, download_path: "/mnt/usbhdd3/_progress" },
+      ],
+    });
+
+    expect(
+      (wrapper.get('input[type="text"]').element as HTMLInputElement).value,
+    ).toBe("/mnt/usbhdd3/_progress");
   });
 });

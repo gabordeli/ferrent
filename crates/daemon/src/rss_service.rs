@@ -354,8 +354,23 @@ impl AppState {
                 reason: format!("label {label:?} is not defined"),
             });
         }
-        let save_path = crate::diskguard::paths::download_path(config, &feed.save_path, &label)
-            .map_err(|reason| EngineError::Rejected { reason })?;
+        let label_move_path = if label.is_empty() {
+            None
+        } else {
+            self.labels
+                .lock()
+                .expect("label state poisoned")
+                .get(&label)
+                .and_then(|label| label.move_completed_path.clone())
+                .filter(|path| !path.as_os_str().is_empty())
+        };
+        let save_path = crate::diskguard::paths::download_path(
+            config,
+            &feed.save_path,
+            &label,
+            label_move_path.as_deref(),
+        )
+        .map_err(|reason| EngineError::Rejected { reason })?;
 
         let source = if torrent_url.starts_with("magnet:") {
             TorrentSource::Magnet(torrent_url.to_owned())

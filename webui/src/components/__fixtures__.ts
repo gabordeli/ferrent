@@ -1,6 +1,6 @@
 import type { LabelInfo, Torrent, TorrentDetail, TorrentFile } from "../types";
 
-export const labels: LabelInfo[] = [{ id: "film", count: 2 }];
+export const labels: LabelInfo[] = [{ id: "film", count: 2, download_path: "" }];
 
 export const torrent: Torrent = {
   id: "demo-movie",

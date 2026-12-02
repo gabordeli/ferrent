@@ -1,11 +1,15 @@
-//! Add-path resolution: explicit path, then the label's staging folder, then
-//! the session download directory.
+//! Add-path resolution: explicit path, then the label's disk, then the
+//! session download directory.
+//!
+//! A label owns its disk through a library zone or, for imported labels, its
+//! own move-completed target; the add lands in the staging folder of that
+//! filesystem so the completion move is a rename.
 
 use std::path::{Path, PathBuf};
 
 use crate::config::{LowAction, ResolvedConfig};
 
-use super::{disk_stat, resolve_staging};
+use super::disk_stat;
 
 /// Where an add writes its payload.
 ///
@@ -16,6 +20,7 @@ pub fn download_path(
     config: &ResolvedConfig,
     explicit: &str,
     label: &str,
+    label_move_path: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let explicit = explicit.trim();
     if !explicit.is_empty() {
@@ -39,12 +44,14 @@ pub fn download_path(
     if label.is_empty() {
         return Ok(config.download_dir.clone());
     }
-    match resolve_staging(&config.diskguard.zone, label) {
-        Ok(path) => Ok(path),
-        // A label without a zone yet keeps the old behaviour.
-        Err(super::ZoneError::UnknownLabel(_)) => Ok(config.download_dir.clone()),
-        Err(error) => Err(error.to_string()),
-    }
+    // The label owns its disk: a configured zone first, then the label's own
+    // move target (Deluge imports carry one), then the session directory.
+    let Some(library) = super::zones::library_path(&config.diskguard.zone, label, label_move_path)
+    else {
+        return Ok(config.download_dir.clone());
+    };
+    super::zones::resolve_staging_at(&config.diskguard.zone, label, &library)
+        .map_err(|error| error.to_string())
 }
 
 /// Result of the free-space gate of an add.
@@ -130,7 +137,7 @@ staging = true
             &staging.display().to_string(),
         ));
         assert_eq!(
-            download_path(&config, "custom", "Filmek").expect("explicit"),
+            download_path(&config, "custom", "Filmek", None).expect("explicit"),
             PathBuf::from("/data/downloads/custom")
         );
         let _ = std::fs::remove_dir_all(&base);
@@ -146,13 +153,38 @@ staging = true
             &library.display().to_string(),
             &base.display().to_string(),
         ));
-        assert_eq!(download_path(&config, "", "filmek").expect("staging"), base);
         assert_eq!(
-            download_path(&config, "  ", "").expect("session"),
+            download_path(&config, "", "filmek", None).expect("staging"),
+            base
+        );
+        assert_eq!(
+            download_path(&config, "  ", "", None).expect("session"),
             PathBuf::from("/data/downloads")
         );
         assert_eq!(
-            download_path(&config, "", "Nope").expect("label without a zone"),
+            download_path(&config, "", "Nope", None).expect("label without a zone"),
+            PathBuf::from("/data/downloads")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_label_move_target_picks_the_staging_of_its_disk() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/dp3");
+        std::fs::create_dir_all(&base).expect("base");
+        let library = base.join("xxx_pic");
+        std::fs::create_dir_all(&library).expect("library");
+        let config = config(&format!(
+            "download_dir = \"/data/downloads\"\n\n[[diskguard.zone]]\npath = \"{}\"\nstaging = true\n",
+            base.display()
+        ));
+        assert_eq!(
+            download_path(&config, "", "xxx_pic", Some(library.as_path())).expect("label disk"),
+            base,
+            "an imported label's move target decides the initial disk"
+        );
+        assert_eq!(
+            download_path(&config, "", "xxx_pic", None).expect("no zone, no target"),
             PathBuf::from("/data/downloads")
         );
         let _ = std::fs::remove_dir_all(&base);
@@ -168,17 +200,17 @@ staging = true
             temp.display()
         ));
         assert_eq!(
-            download_path(&config, "", "").expect("temp"),
+            download_path(&config, "", "", None).expect("temp"),
             temp,
             "an unlabelled add goes to the incomplete folder"
         );
         assert_eq!(
-            download_path(&config, "", "Filmek").expect("temp"),
+            download_path(&config, "", "Filmek", None).expect("temp"),
             temp,
             "a labelled add starts in the incomplete folder too"
         );
         assert_eq!(
-            download_path(&config, "/mnt/x", "Filmek").expect("explicit"),
+            download_path(&config, "/mnt/x", "Filmek", None).expect("explicit"),
             PathBuf::from("/mnt/x"),
             "an explicit path still wins"
         );

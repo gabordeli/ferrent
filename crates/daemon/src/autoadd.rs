@@ -828,7 +828,23 @@ impl crate::rpc::AppState {
             Some(path) => path.clone(),
             None => {
                 let label = watch.label.as_deref().unwrap_or_default();
-                match crate::diskguard::paths::download_path(config, "", label) {
+                let normalized = crate::labels::Label::normalize_name(label);
+                let label_move_path = if normalized.is_empty() {
+                    None
+                } else {
+                    self.labels
+                        .lock()
+                        .expect("label state poisoned")
+                        .get(&normalized)
+                        .and_then(|label| label.move_completed_path.clone())
+                        .filter(|path| !path.as_os_str().is_empty())
+                };
+                match crate::diskguard::paths::download_path(
+                    config,
+                    "",
+                    label,
+                    label_move_path.as_deref(),
+                ) {
                     Ok(path) => path,
                     Err(message) => {
                         self.autoadd
@@ -840,6 +856,9 @@ impl crate::rpc::AppState {
                 }
             }
         };
+        if let Err(error) = std::fs::create_dir_all(&save_path) {
+            eprintln!("autoadd: create save path {}: {error}", save_path.display());
+        }
         let payload = sources.iter().map(Source::total_bytes).max().unwrap_or(0);
         match crate::diskguard::paths::space_gate(config, &save_path, payload) {
             crate::diskguard::paths::SpaceGate::Ok => {}

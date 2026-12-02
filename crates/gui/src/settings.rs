@@ -2130,6 +2130,8 @@ impl DigestField {
 pub struct LabelRow {
     pub label: ProtoLabel,
     pub torrent_count: u32,
+    /// The daemon's resolved first save path for this label.
+    pub download_path: String,
 }
 
 impl From<LabelEntry> for LabelRow {
@@ -2137,6 +2139,7 @@ impl From<LabelEntry> for LabelRow {
         Self {
             label: entry.label.unwrap_or_default(),
             torrent_count: entry.torrent_count,
+            download_path: entry.download_path,
         }
     }
 }
@@ -3008,6 +3011,7 @@ impl Settings {
             None => self.labels.push(LabelRow {
                 label: label.clone(),
                 torrent_count,
+                download_path: String::new(),
             }),
         }
         self.labels

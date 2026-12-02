@@ -551,13 +551,35 @@ impl Ferrent for FerrentService {
                 "label {label:?} is not defined"
             )));
         }
+        let label_move_path = if label.is_empty() {
+            None
+        } else {
+            self.state
+                .labels
+                .lock()
+                .expect("label state poisoned")
+                .get(&label)
+                .and_then(|label| label.move_completed_path.clone())
+                .filter(|path| !path.as_os_str().is_empty())
+        };
         let config = self
             .state
             .config
             .resolved()
             .map_err(|error| Status::internal(error.to_string()))?;
-        let save_path = crate::diskguard::paths::download_path(&config, &request.save_path, &label)
-            .map_err(Status::failed_precondition)?;
+        let save_path = crate::diskguard::paths::download_path(
+            &config,
+            &request.save_path,
+            &label,
+            label_move_path.as_deref(),
+        )
+        .map_err(Status::failed_precondition)?;
+        // A fresh staging folder is normal (the first torrent of a disk), so
+        // an add creates it. A failure is not fatal here: the engine tries
+        // too, and a truly unusable path shows up as a storage error.
+        if let Err(error) = std::fs::create_dir_all(&save_path) {
+            eprintln!("create save path {}: {error}", save_path.display());
+        }
         // The client knows the size only for magnets; a metainfo add gets it
         // from the info dictionary, which the preallocate gate needs.
         let total_bytes = if request.total_bytes > 0 {
@@ -1050,6 +1072,11 @@ impl Ferrent for FerrentService {
         request: Request<ListLabelsRequest>,
     ) -> Result<Response<ListLabelsResponse>, Status> {
         self.state.auth.check(request.metadata())?;
+        let config = self
+            .state
+            .config
+            .resolved()
+            .map_err(|error| Status::internal(error.to_string()))?;
         let labels = {
             let state = self.state.labels.lock().expect("label state poisoned");
             let counts = state.counts();
@@ -1058,6 +1085,14 @@ impl Ferrent for FerrentService {
                 .into_iter()
                 .map(|label| LabelEntry {
                     torrent_count: counts.get(&label.name).copied().unwrap_or(0),
+                    download_path: crate::diskguard::paths::download_path(
+                        &config,
+                        "",
+                        &label.name,
+                        label.move_completed_path.as_deref(),
+                    )
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
                     label: Some(label_to_proto(&label)),
                 })
                 .collect()

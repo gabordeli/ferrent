@@ -229,14 +229,24 @@ describe("session, labels and events", () => {
         calls.push({ url, init: {} });
         if (url === "/api/labels") {
           return new Response(
-            JSON.stringify({ labels: [{ name: "movies", torrent_count: 2 }] }),
+            JSON.stringify({
+              labels: [
+                {
+                  name: "movies",
+                  torrent_count: 2,
+                  download_path: "/mnt/usbhdd3/_progress",
+                },
+              ],
+            }),
           );
         }
         return new Response(JSON.stringify({ torrents: 5 }));
       }),
     );
     const labels = await getLabels();
-    expect(labels.labels).toEqual([{ id: "movies", count: 2 }]);
+    expect(labels.labels).toEqual([
+      { id: "movies", count: 2, download_path: "/mnt/usbhdd3/_progress" },
+    ]);
     expect(labels.no_label).toBe(3);
   });
 
