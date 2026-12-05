@@ -30,9 +30,13 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
 - **RSS-figyelő:** feed poll, dedup, automatikus add; feed-enként rendezett
   címszabályok (`[[rss.feed.rule]]`: regex + címke, az első találat nyer,
   a többi elem kimarad), a `links_are_torrents` kapcsoló a nem `.torrent`
-  végű letöltő linkekhez (pl. ncore `rss_dl.php`). A GUI szabály-modalt és
-  előnézetet ad, amely torrentenként megmutatja a nyertes szabályt; a CLI
-  `rss --preview` a feedet kérdezi le (`PreviewRssFeed`).
+  végű letöltő linkekhez (pl. ncore `rss_dl.php`). A szabály címkéje a
+  torrent hozzáadásakor azonnal a daemon címke-hozzárendelésébe kerül (ez
+  vezérli a listát, a számlálókat és a befejezéskori mozgatást), és egy
+  később beállított szabály a korábban címke nélkül felvett feed-elemeket is
+  pótolja (befejezett torrentet a címke mappájába mozgatva). A GUI
+  szabály-modalt és előnézetet ad, amely torrentenként megmutatja a nyertes
+  szabályt; a CLI `rss --preview` a feedet kérdezi le (`PreviewRssFeed`).
 - **AutoAdd:** figyelt mappák, méret/mtime stabilitás, free-space gate,
   label/move műveletek; a scanner állapota lekérdezhető. A hozzáadás
   globálisan (`[session] add_paused`) vagy mappánként szüneteltetve megy,

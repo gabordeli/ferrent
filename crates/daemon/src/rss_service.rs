@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ferrent_engine::{AddTorrent, EngineError, TorrentSource};
+use ferrent_engine::{AddTorrent, EngineError, TorrentId, TorrentSource};
 use ferrent_protocol::v1::RssFeed as ProtoFeed;
 
 use crate::persist::{self, PersistedTorrent};
@@ -297,11 +297,22 @@ impl AppState {
                 continue;
             };
             let key = seen_key(&url, &item.key());
-            {
+            let seen = {
                 let store = self.store.lock().map_err(|_| "store poisoned".to_owned())?;
-                if store.get(&key).ok().flatten().is_some() {
-                    continue;
-                }
+                store
+                    .get(&key)
+                    .ok()
+                    .flatten()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .and_then(|text| text.parse::<TorrentId>().ok())
+            };
+            if let Some(id) = seen {
+                // An item added before the feed got its rules keeps running
+                // without the rule's label: the list, the counts and the
+                // completion move all read the daemon's assignments, so a
+                // label that appeared later has to be healed here.
+                self.relabel_seen_item(id, label).await;
+                continue;
             }
             match self
                 .add_rss_item(feed, config, &item, &torrent_url, label)
@@ -323,6 +334,7 @@ impl AppState {
                             value: id.to_string().into_bytes(),
                         }]);
                     }
+                    self.relabel_seen_item(id, label).await;
                 }
                 Err(EngineError::Rejected { reason }) => {
                     status.error = format!("add {}: {reason}", item.title);
@@ -453,7 +465,7 @@ impl AppState {
             metainfo,
             resume_data: None,
             paused_by_user: paused,
-            label: if label.is_empty() { None } else { Some(label) },
+            label: (!label.is_empty()).then(|| label.clone()),
         };
         let store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || {
@@ -467,6 +479,9 @@ impl AppState {
         .map_err(|error| EngineError::Rejected {
             reason: error.to_string(),
         })?;
+        // The record alone is not enough: the list, the sidebar counts and
+        // the completion move read the daemon's in-memory assignments.
+        self.apply_rule_label(id, &label).await;
         if paused {
             self.control
                 .lock()
@@ -487,6 +502,66 @@ impl AppState {
             let _ = self.refresh_mirror(vec![id]).await;
         }
         Ok(id)
+    }
+
+    /// Registers a rule's label on a torrent the engine already knows.
+    ///
+    /// Returns whether the assignment was made. It also persists the label,
+    /// so the daemon restart path (`LabelState::load`) agrees with the live
+    /// state. An unknown or empty label is a no-op.
+    async fn apply_rule_label(&self, id: TorrentId, label: &str) -> bool {
+        let label = label.trim();
+        if label.is_empty() {
+            return false;
+        }
+        let limits = {
+            let mut labels = self.labels.lock().expect("label state poisoned");
+            if labels.get(label).is_none() || labels.assign(id, Some(label.to_owned())).is_err() {
+                return false;
+            }
+            labels.limits(id)
+        };
+        let persisted = label.to_owned();
+        let store = Arc::clone(&self.store);
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut store = store.lock().expect("state store mutex poisoned");
+            persist::save_torrent_label(&mut **store, id, Some(persisted.as_str()))
+        })
+        .await;
+        let engine = Arc::clone(&self.engine);
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut engine = engine.lock().expect("engine mutex poisoned");
+            let _ = engine.set_torrent_limits(id, limits);
+        })
+        .await;
+        true
+    }
+
+    /// Heals an item the watcher saw earlier: when the feed's rule names a
+    /// label the torrent does not have, assign it, and move a finished
+    /// torrent into the label's library. A manual label is never replaced.
+    async fn relabel_seen_item(&self, id: TorrentId, label: &str) {
+        let label = label.trim();
+        if label.is_empty() {
+            return;
+        }
+        let (known, unlabelled) = {
+            let labels = self.labels.lock().expect("label state poisoned");
+            (labels.get(label).is_some(), labels.label(id).is_none())
+        };
+        if !known || !unlabelled || self.mirror.get(id).is_none() {
+            return;
+        }
+        if !self.apply_rule_label(id, label).await {
+            return;
+        }
+        let finished = self
+            .mirror
+            .get(id)
+            .is_some_and(|status| status.progress >= 1.0);
+        if finished {
+            self.handle_finished_move(id).await;
+        }
     }
 }
 
@@ -512,6 +587,18 @@ pub fn spawn_rss(state: Arc<AppState>) {
 mod tests {
     use super::*;
     use crate::store::StateStore;
+
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use ferrent_engine::{MockEngine, TorrentEngine};
+    use tokio::sync::broadcast;
+
+    use crate::config::{ConfigStore, FileConfig};
+    use crate::control::TorrentControl;
+    use crate::labels::{Label, LabelState};
+    use crate::state::StateMirror;
+    use crate::store::MemoryStore;
 
     #[test]
     fn status_keys_round_trip_through_a_store() {
@@ -615,5 +702,143 @@ mod tests {
         );
         assert!(report.items[0].matched);
         assert_eq!(report.items[0].rule_label, "filmek");
+    }
+
+    fn labeled_daemon(
+        base: &std::path::Path,
+        library: PathBuf,
+        engine: MockEngine,
+        watch: broadcast::Sender<ferrent_engine::EngineEvent>,
+    ) -> Arc<AppState> {
+        let mut labels = LabelState::default();
+        labels
+            .upsert(Label {
+                name: "xxx_pic".to_owned(),
+                move_completed_path: Some(library),
+                ..Label::default()
+            })
+            .expect("label");
+        Arc::new(AppState::new(
+            Box::new(engine),
+            Arc::new(StateMirror::new()),
+            watch,
+            Box::new(MemoryStore::new()),
+            ConfigStore::default(),
+            TorrentControl::default(),
+            labels,
+            "token",
+            base.to_path_buf(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn an_rss_add_registers_the_rule_label_for_the_daemon() {
+        let base = std::env::temp_dir().join(format!("ferrent-rss-label-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let staging = base.join("_progress");
+        let library = base.join("xxx_pic");
+        std::fs::create_dir_all(&staging).expect("staging");
+        std::fs::create_dir_all(&library).expect("library");
+        let config = FileConfig::parse(&format!(
+            "download_dir = \"{}\"\n\n[[diskguard.zone]]\npath = \"{}\"\nstaging = true\n",
+            base.display(),
+            staging.display()
+        ))
+        .expect("config");
+        let config = config
+            .resolve(&std::collections::BTreeMap::new())
+            .expect("resolve");
+
+        let (watch, _) = broadcast::channel(16);
+        let state = labeled_daemon(&base, library, MockEngine::new(), watch);
+        let feed = crate::config::RssFeedConfig {
+            url: "https://x/feed".to_owned(),
+            rule: vec![rule(r"(?i)imageset", "xxx_pic")],
+            ..crate::config::RssFeedConfig::default()
+        };
+        let item = item("WowGirls [XXX (Imageset)]", "", "");
+
+        let id = state
+            .add_rss_item(&feed, &config, &item, "magnet:?xt=urn:btih:aaa", "xxx_pic")
+            .await
+            .expect("add");
+
+        assert_eq!(
+            state.labels.lock().expect("labels").label(id),
+            Some("xxx_pic"),
+            "the list, the counts and the mover read the daemon assignment"
+        );
+        let stored = state
+            .store
+            .lock()
+            .expect("store")
+            .get(&format!("torrent:{id}:label"))
+            .expect("get label");
+        assert_eq!(stored.as_deref(), Some(b"xxx_pic".as_slice()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn a_finished_item_seen_before_its_rule_is_labelled_and_moved() {
+        let base = std::env::temp_dir().join(format!("ferrent-rss-heal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let staging = base.join("_progress");
+        let library = base.join("xxx_pic");
+        std::fs::create_dir_all(&staging).expect("staging");
+        std::fs::create_dir_all(&library).expect("library");
+
+        let mut engine = MockEngine::new();
+        let events = engine.subscribe();
+        let id = engine
+            .add_torrent(AddTorrent {
+                name: "pic".to_owned(),
+                total_bytes: 1,
+                source: TorrentSource::Magnet("magnet:?xt=urn:btih:bbb".to_owned()),
+                save_path: staging.clone(),
+                resume_data: None,
+            })
+            .expect("add");
+        engine.advance(id, 1.0, 0, 0).expect("finish");
+
+        let (watch, _) = broadcast::channel(64);
+        let state = labeled_daemon(&base, library.clone(), engine, watch.clone());
+        let _mirror = crate::rpc::spawn_mirror(Arc::clone(&state.mirror), events, watch);
+        let _watcher = crate::rpc::spawn_engine_watcher(Arc::clone(&state));
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while state.mirror.get(id).is_none() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the mirror did not see the torrent"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        state.relabel_seen_item(id, "xxx_pic").await;
+        assert_eq!(
+            state.labels.lock().expect("labels").label(id),
+            Some("xxx_pic")
+        );
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let status = state
+                .engine
+                .lock()
+                .expect("engine")
+                .status(id)
+                .expect("status");
+            if status.save_path == library {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the healed label did not move the payload: {status:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
