@@ -4,6 +4,7 @@ import {
   ForbiddenError,
   UnauthorizedError,
   addLabel,
+  addSearchHit,
   addTorrentFile,
   addTracker,
   addTorrentMagnet,
@@ -34,6 +35,7 @@ import {
   moveTorrent,
   previewImport,
   runImport,
+  searchIndexers,
   pauseSession,
   pauseTorrent,
   queueTorrent,
@@ -669,6 +671,51 @@ describe("daemon detail endpoints", () => {
     expect(JSON.parse(String(calls[0].init.body))).toEqual({
       toml: "a = 2",
       revision: 4,
+    });
+  });
+});
+
+describe("search endpoints", () => {
+  const hit = {
+    provider: "internet-archive",
+    title: "Some Release",
+    size_bytes: 1024,
+    seeds: 1,
+    peers: 2,
+    magnet: "",
+    torrent_url: "https://archive.org/download/x/x.torrent",
+    details_url: "https://archive.org/details/x",
+  };
+
+  it("sends the query and returns the hits", async () => {
+    mockFetch({ hits: [hit], errors: [], limit: 10 });
+    const result = await searchIndexers("debian netinst");
+    expect(result.hits).toHaveLength(1);
+    const url = decodeURIComponent(calls.at(-1)?.url ?? "");
+    expect(url).toContain("q=debian+netinst");
+    expect(url).toContain("limit=10");
+  });
+
+  it("adds a magnet hit as-is", async () => {
+    mockFetch({ id: 7 });
+    const magnetHit = {
+      ...hit,
+      magnet: "magnet:?xt=urn:btih:aa",
+      torrent_url: "",
+    };
+    await expect(addSearchHit(magnetHit)).resolves.toEqual({ id: "7" });
+    expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({
+      magnet: "magnet:?xt=urn:btih:aa",
+      name: hit.title,
+    });
+  });
+
+  it("lets the daemon fetch a .torrent hit", async () => {
+    mockFetch({ id: 8 });
+    await addSearchHit(hit);
+    expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({
+      torrent_url: hit.torrent_url,
+      name: hit.title,
     });
   });
 });
