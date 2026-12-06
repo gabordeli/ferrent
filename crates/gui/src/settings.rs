@@ -1819,6 +1819,15 @@ pub struct NotifyForm {
     pub quiet_end: String,
     pub timezone: String,
     pub label_filter: String,
+    pub smtp_enabled: bool,
+    pub smtp_host: String,
+    pub smtp_port: String,
+    pub smtp_tls: String,
+    pub smtp_user: String,
+    pub smtp_password: String,
+    pub smtp_from: String,
+    pub smtp_to: String,
+    pub smtp_events: String,
 }
 
 impl Default for NotifyForm {
@@ -1833,6 +1842,15 @@ impl Default for NotifyForm {
             quiet_end: String::new(),
             timezone: "UTC".to_owned(),
             label_filter: String::new(),
+            smtp_enabled: false,
+            smtp_host: String::new(),
+            smtp_port: "587".to_owned(),
+            smtp_tls: "starttls".to_owned(),
+            smtp_user: String::new(),
+            smtp_password: String::new(),
+            smtp_from: String::new(),
+            smtp_to: String::new(),
+            smtp_events: "finished, error".to_owned(),
         }
     }
 }
@@ -1872,7 +1890,40 @@ impl NotifyForm {
             quiet_end: text("quiet_end", ""),
             timezone: text("timezone", "UTC"),
             label_filter: text("label_filter", ""),
+            ..Self::default()
         };
+        if let Some(Item::Table(smtp)) = table.get("smtp") {
+            let text = |key: &str, fallback: &str| {
+                smtp.get(key)
+                    .and_then(Item::as_str)
+                    .unwrap_or(fallback)
+                    .to_owned()
+            };
+            let join = |key: &str| {
+                smtp.get(key)
+                    .and_then(Item::as_array)
+                    .map(|array| {
+                        array
+                            .iter()
+                            .filter_map(|item| item.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default()
+            };
+            form.smtp_enabled = smtp.get("enabled").and_then(Item::as_bool).unwrap_or(false);
+            form.smtp_host = text("host", "");
+            form.smtp_port = smtp
+                .get("port")
+                .and_then(Item::as_integer)
+                .map_or_else(|| "587".to_owned(), |value| value.to_string());
+            form.smtp_tls = text("tls", "starttls");
+            form.smtp_user = text("username", "");
+            form.smtp_password = text("password", "");
+            form.smtp_from = text("from", "");
+            form.smtp_to = join("to");
+            form.smtp_events = join("events");
+        }
         if let Some(item) = table.get("webhook") {
             let Item::ArrayOfTables(array) = item else {
                 return Err("notify.webhook must be an array of tables".to_owned());
@@ -2095,8 +2146,78 @@ impl NotifyForm {
         if !self.label_filter.trim().is_empty() {
             table["label_filter"] = value(self.label_filter.trim());
         }
+        let mut smtp = Table::new();
+        smtp["enabled"] = value(self.smtp_enabled);
+        smtp["host"] = value(self.smtp_host.trim());
+        if let Ok(port) = self.smtp_port.trim().parse::<i64>() {
+            smtp["port"] = value(port);
+        }
+        smtp["tls"] = value(self.smtp_tls.trim());
+        smtp["username"] = value(self.smtp_user.trim());
+        // The daemon seals a plaintext password before it is stored; a sealed
+        // value comes back unchanged and must not be rewritten.
+        if !self.smtp_password.trim().is_empty() {
+            smtp["password"] = value(self.smtp_password.trim());
+        }
+        smtp["from"] = value(self.smtp_from.trim());
+        let recipients: Vec<&str> = self
+            .smtp_to
+            .split(',')
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+            .collect();
+        if !recipients.is_empty() {
+            let mut list = toml_edit::Array::new();
+            for address in recipients {
+                list.push(address);
+            }
+            smtp["to"] = value(list);
+        }
+        let events: Vec<&str> = self
+            .smtp_events
+            .split(',')
+            .map(str::trim)
+            .filter(|event| !event.is_empty())
+            .collect();
+        if !events.is_empty() {
+            let mut list = toml_edit::Array::new();
+            for event in events {
+                list.push(event);
+            }
+            smtp["events"] = value(list);
+        }
+        table["smtp"] = Item::Table(smtp);
         doc["notify"] = Item::Table(table);
         Ok(())
+    }
+
+    /// The current text of one SMTP field.
+    #[must_use]
+    pub fn smtp_text(&self, field: SmtpField) -> &str {
+        match field {
+            SmtpField::Host => &self.smtp_host,
+            SmtpField::Port => &self.smtp_port,
+            SmtpField::Tls => &self.smtp_tls,
+            SmtpField::User => &self.smtp_user,
+            SmtpField::Password => &self.smtp_password,
+            SmtpField::From => &self.smtp_from,
+            SmtpField::To => &self.smtp_to,
+            SmtpField::Events => &self.smtp_events,
+        }
+    }
+
+    /// Replaces one SMTP field.
+    pub fn set_smtp(&mut self, field: SmtpField, text: String) {
+        match field {
+            SmtpField::Host => self.smtp_host = text,
+            SmtpField::Port => self.smtp_port = text,
+            SmtpField::Tls => self.smtp_tls = text,
+            SmtpField::User => self.smtp_user = text,
+            SmtpField::Password => self.smtp_password = text,
+            SmtpField::From => self.smtp_from = text,
+            SmtpField::To => self.smtp_to = text,
+            SmtpField::Events => self.smtp_events = text,
+        }
     }
 
     /// Replaces one digest scalar.
@@ -2277,6 +2398,35 @@ impl DigestField {
             Self::QuietEnd => crate::i18n::t("Quiet end (HH:MM)"),
             Self::Timezone => crate::i18n::t("Timezone"),
             Self::LabelFilter => crate::i18n::t("Only this label (empty = all)"),
+        }
+    }
+}
+
+/// One SMTP mailbox field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmtpField {
+    Host,
+    Port,
+    Tls,
+    User,
+    Password,
+    From,
+    To,
+    Events,
+}
+
+impl SmtpField {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Host => crate::i18n::t("SMTP host"),
+            Self::Port => crate::i18n::t("Port"),
+            Self::Tls => crate::i18n::t("TLS (starttls/implicit/none)"),
+            Self::User => crate::i18n::t("Username"),
+            Self::Password => crate::i18n::t("Password"),
+            Self::From => crate::i18n::t("From address"),
+            Self::To => crate::i18n::t("To addresses (comma separated)"),
+            Self::Events => crate::i18n::t("Events (comma separated)"),
         }
     }
 }
@@ -3215,6 +3365,33 @@ mod tests {
                 .expect("reparse")
                 .add_paused
         );
+    }
+
+    #[test]
+    fn smtp_fields_round_trip_and_keep_the_stored_password() {
+        let form = NotifyForm {
+            smtp_enabled: true,
+            smtp_host: "smtp.example.org".to_owned(),
+            smtp_port: "587".to_owned(),
+            smtp_tls: "starttls".to_owned(),
+            smtp_user: "user@example.org".to_owned(),
+            smtp_password: "enc:sealed".to_owned(),
+            smtp_from: "ferrent@example.org".to_owned(),
+            smtp_to: "a@example.org, b@example.org".to_owned(),
+            smtp_events: "finished, error".to_owned(),
+            ..NotifyForm::default()
+        };
+        let mut doc = DocumentMut::new();
+        form.render_into(&mut doc).expect("render");
+        let rendered = doc.to_string();
+        assert!(rendered.contains("[notify.smtp]"), "{rendered}");
+        let parsed = NotifyForm::from_toml(&rendered).expect("reparse");
+        assert!(parsed.smtp_enabled);
+        assert_eq!(parsed.smtp_host, "smtp.example.org");
+        assert_eq!(parsed.smtp_port, "587");
+        assert_eq!(parsed.smtp_to, "a@example.org, b@example.org");
+        // A sealed password comes back verbatim; the form never re-seals it.
+        assert_eq!(parsed.smtp_password, "enc:sealed");
     }
 
     #[test]

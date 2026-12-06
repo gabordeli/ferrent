@@ -365,6 +365,8 @@ enum Message {
     NotifyRemove,
     NotifyField(WebhookField, String),
     NotifyEnabled(bool),
+    NotifySmtpEnabled(bool),
+    NotifySmtpField(settings::SmtpField, String),
     NotifyWebhookEnabled(bool),
     NotifyTest,
     NotifyTested(Result<u32, String>),
@@ -2080,6 +2082,14 @@ impl App {
             }
             Message::NotifyEnabled(value) => {
                 self.settings.notify.enabled = value;
+                Task::none()
+            }
+            Message::NotifySmtpEnabled(value) => {
+                self.settings.notify.smtp_enabled = value;
+                Task::none()
+            }
+            Message::NotifySmtpField(field, value) => {
+                self.settings.notify.set_smtp(field, value);
                 Task::none()
             }
             Message::NotifyWebhookEnabled(value) => {
@@ -5294,6 +5304,45 @@ impl App {
         ]
         .spacing(6);
 
+        let smtp_field = |field: settings::SmtpField, placeholder: &'static str| {
+            column![
+                text(field.label()).size(11).color(theme::text_muted()),
+                text_input(placeholder, notify.smtp_text(field))
+                    .style(muted_input_style)
+                    .padding([4, 8])
+                    .size(12)
+                    .width(Length::Fill)
+                    .secure(field == settings::SmtpField::Password)
+                    .on_input(move |value| Message::NotifySmtpField(field, value)),
+            ]
+            .spacing(3)
+        };
+        let smtp = column![
+            checkbox(i18n::t("Send e-mail (SMTP)"), notify.smtp_enabled)
+                .on_toggle(Message::NotifySmtpEnabled)
+                .size(14)
+                .text_size(12),
+            row![
+                smtp_field(settings::SmtpField::Host, "smtp.example.org"),
+                smtp_field(settings::SmtpField::Port, "587"),
+                smtp_field(settings::SmtpField::Tls, "starttls"),
+            ]
+            .spacing(8),
+            row![
+                smtp_field(settings::SmtpField::User, "user@example.org"),
+                smtp_field(settings::SmtpField::Password, ""),
+            ]
+            .spacing(8),
+            row![
+                smtp_field(settings::SmtpField::From, "ferrent@example.org"),
+                smtp_field(settings::SmtpField::To, "you@example.org, ops@example.org"),
+            ]
+            .spacing(8),
+            smtp_field(settings::SmtpField::Events, "finished, error"),
+        ]
+        .spacing(6)
+        .max_width(560.0);
+
         let status = settings.notify_status.map_or_else(
             || "outbox: -".to_owned(),
             |(pending, dead, channels)| {
@@ -5310,7 +5359,7 @@ impl App {
                         .size(14)
                         .text_size(12),
                     scrollable(
-                        column![webhook_editor, digest,]
+                        column![webhook_editor, digest, smtp,]
                             .spacing(10)
                             .max_width(560.0)
                     )

@@ -1893,8 +1893,10 @@ dependencies = [
 name = "ferrent-daemon"
 version = "1.1.1"
 dependencies = [
+ "aes-gcm",
  "arc-swap",
  "argon2",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "ferrent-engine",

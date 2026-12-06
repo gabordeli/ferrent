@@ -170,6 +170,9 @@ pub struct NotifyRules<'a> {
     pub telegram: &'a [TelegramRule],
     /// The single SMTP mailbox, when enabled.
     pub smtp: Option<&'a NotifySmtpConfig>,
+    /// Where the sealing key lives; the queued delivery carries the path, not
+    /// the plaintext password.
+    pub key_path: &'a str,
     /// Global label filter; empty accepts every label.
     pub label_filter: &'a str,
 }
@@ -199,7 +202,9 @@ pub struct SmtpTarget {
     pub host: String,
     pub port: u16,
     pub username: String,
+    /// The sealed value; [`send_email`] opens it with `key_path`.
     pub password: String,
+    pub key_path: String,
     pub from: String,
     pub to: Vec<String>,
     pub tls: String,
@@ -261,14 +266,14 @@ impl Delivery {
         }
     }
 
-    /// The Telegram message for one delivery.
-    #[must_use]
     /// Subject line of the e-mail delivery.
     #[must_use]
     pub fn email_subject(&self) -> String {
         format!("Ferrent: {} {name}", self.event.as_str(), name = self.name)
     }
 
+    /// The Telegram message for one delivery.
+    #[must_use]
     pub fn telegram_text(&self) -> String {
         let mut text = format!(
             "<b>{}</b>\n{}",
@@ -375,7 +380,7 @@ pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) 
     let timeout = Some(Duration::from_millis(
         delivery.timeout_ms.clamp(100, 60_000),
     ));
-    let mut transport = match target.tls.trim() {
+    let transport = match target.tls.trim() {
         "implicit" => lettre::SmtpTransport::relay(&target.host),
         "none" => Ok(lettre::SmtpTransport::builder_dangerous(&target.host)),
         _ => lettre::SmtpTransport::starttls_relay(&target.host),
@@ -385,10 +390,15 @@ pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) 
         Err(error) => return SendOutcome::failed(None, error.to_string()),
     };
     if !target.username.is_empty() {
-        transport = transport.credentials(Credentials::new(
-            target.username.clone(),
-            target.password.clone(),
-        ));
+        let password = match crate::secrets::SecretKey::load(std::path::Path::new(&target.key_path))
+        {
+            Ok(key) => match key.open(&target.password) {
+                Ok(password) => password,
+                Err(error) => return SendOutcome::failed(None, error),
+            },
+            Err(error) => return SendOutcome::failed(None, error),
+        };
+        transport = transport.credentials(Credentials::new(target.username.clone(), password));
     }
     use lettre::Transport as _;
     match transport.build().send(&email) {
@@ -636,6 +646,7 @@ pub fn enqueue_at(
             port: smtp.port,
             username: smtp.username.trim().to_owned(),
             password: smtp.password.clone(),
+            key_path: rules.key_path.to_owned(),
             from: smtp.from.trim().to_owned(),
             to: smtp
                 .to
@@ -993,12 +1004,16 @@ impl crate::rpc::AppState {
             let telegram = config.notify.telegram.clone();
             let smtp = config.notify.smtp.clone();
             let label_filter = config.notify.label_filter.clone();
+            let key_path = crate::secrets::key_path(self.config.path())
+                .display()
+                .to_string();
             let store = Arc::clone(&self.store);
             tokio::task::spawn_blocking(move || {
                 let rules = NotifyRules {
                     webhooks: &webhooks,
                     telegram: &telegram,
                     smtp: smtp.enabled.then_some(&smtp),
+                    key_path: &key_path,
                     label_filter: &label_filter,
                 };
                 let mut store = store.lock().expect("state store mutex poisoned");
@@ -1033,6 +1048,9 @@ impl crate::rpc::AppState {
             error: None,
             at_unix: now / 1000,
         };
+        let key_path = crate::secrets::key_path(self.config.path())
+            .display()
+            .to_string();
         let store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || {
             let mut store = store.lock().expect("state store mutex poisoned");
@@ -1040,6 +1058,7 @@ impl crate::rpc::AppState {
                 webhooks: &webhooks,
                 telegram: &telegram,
                 smtp: smtp.enabled.then_some(&smtp),
+                key_path: &key_path,
                 label_filter: "",
             };
             let queued = enqueue_at(&mut **store, &event, "", rules, now / 1000)
@@ -1245,6 +1264,7 @@ mod tests {
             port,
             username: String::new(),
             password: String::new(),
+            key_path: String::new(),
             from: "ferrent@example.org".to_owned(),
             to: vec!["ops@example.org".to_owned()],
             tls: "none".to_owned(),
@@ -1272,6 +1292,7 @@ mod tests {
             webhooks,
             telegram: telegram_rules,
             smtp: None,
+            key_path: "",
             label_filter: "",
         }
     }
@@ -1357,6 +1378,7 @@ mod tests {
             webhooks: &[],
             telegram: &telegram_rules,
             smtp: None,
+            key_path: "",
             label_filter: "series",
         };
         assert_eq!(

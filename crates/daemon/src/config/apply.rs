@@ -11,6 +11,36 @@ use arc_swap::ArcSwap;
 
 use super::ConfigError;
 use super::schema::{FileConfig, ResolvedConfig};
+use crate::secrets::{SecretKey, is_sealed, key_path};
+
+/// Replaces a plaintext SMTP password with its sealed form.
+///
+/// The key file lives next to the configuration. A sealed value is left alone,
+/// so the function is idempotent and the GUI can round-trip the document.
+fn seal_secrets(path: &std::path::Path, text: &str) -> Result<String, ConfigError> {
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error| ConfigError::invalid(format!("config: {error}")))?;
+    let Some(smtp) = doc
+        .get_mut("notify")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(|notify| notify.get_mut("smtp"))
+        .and_then(toml_edit::Item::as_table_like_mut)
+    else {
+        return Ok(text.to_owned());
+    };
+    let Some(password) = smtp.get_mut("password") else {
+        return Ok(text.to_owned());
+    };
+    let plain = password.as_str().unwrap_or_default();
+    if plain.is_empty() || is_sealed(plain) {
+        return Ok(text.to_owned());
+    }
+    let key = SecretKey::load_or_create(&key_path(path)).map_err(ConfigError::invalid)?;
+    let sealed = key.seal(plain).map_err(ConfigError::invalid)?;
+    *password = toml_edit::value(sealed);
+    Ok(doc.to_string())
+}
 
 #[derive(Debug)]
 struct Snapshot {
@@ -45,7 +75,7 @@ impl ConfigStore {
     /// Loads a configuration file, or the defaults when it does not exist.
     pub fn load(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
         let path = path.into();
-        let raw = if path.is_file() {
+        let mut raw = if path.is_file() {
             std::fs::read_to_string(&path).map_err(|source| ConfigError::Io {
                 path: path.clone(),
                 source,
@@ -53,6 +83,16 @@ impl ConfigStore {
         } else {
             String::new()
         };
+        // A hand-edited plaintext password is sealed on the first start, so the
+        // stored document never keeps it in the clear.
+        match seal_secrets(&path, &raw) {
+            Ok(sealed) if sealed != raw => match write_document(&path, &sealed) {
+                Ok(()) => raw = sealed,
+                Err(error) => eprintln!("config: cannot store the sealed secret: {error:?}"),
+            },
+            Ok(_) => {}
+            Err(error) => eprintln!("config: cannot seal the secret: {error:?}"),
+        }
         let file = FileConfig::parse(&raw).map_err(|error| error.with_path(&path))?;
         Ok(Self {
             current: ArcSwap::from_pointee(Snapshot {
@@ -108,7 +148,10 @@ impl ConfigStore {
             .apply_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let next = FileConfig::parse(text).map_err(|error| error.with_path(&self.path))?;
+        // A fresh password arrives in the clear; only the sealed form is stored
+        // and kept in the snapshot.
+        let text = seal_secrets(&self.path, text)?;
+        let next = FileConfig::parse(&text).map_err(|error| error.with_path(&self.path))?;
         let current = self.current.load();
         if current.revision != expected_revision {
             return Err(ConfigError::RevisionConflict {
@@ -117,13 +160,13 @@ impl ConfigStore {
             });
         }
         if persist {
-            self.persist(text)?;
+            self.persist(&text)?;
         }
         let revision = current.revision + 1;
         drop(current);
         self.current.store(Arc::new(Snapshot {
             file: next,
-            raw: text.to_owned(),
+            raw: text,
             revision,
         }));
         Ok(revision)
@@ -134,45 +177,7 @@ impl ConfigStore {
     /// The write happens before the in-memory swap, so a read-only config file
     /// or a full disk leaves the running snapshot unchanged.
     fn persist(&self, text: &str) -> Result<(), ConfigError> {
-        if self.path.as_os_str().is_empty() {
-            return Ok(());
-        }
-        let parent = self
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
-            path: self.path.clone(),
-            source,
-        })?;
-        let name = self
-            .path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("config.toml");
-        let temporary = parent.join(format!(".{name}.tmp.{}", std::process::id()));
-        std::fs::write(&temporary, text).map_err(|source| ConfigError::Io {
-            path: self.path.clone(),
-            source,
-        })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&self.path)
-                .map(|metadata| metadata.permissions().mode())
-                .unwrap_or(0o640);
-            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode)).map_err(
-                |source| ConfigError::Io {
-                    path: self.path.clone(),
-                    source,
-                },
-            )?;
-        }
-        std::fs::rename(&temporary, &self.path).map_err(|source| ConfigError::Io {
-            path: self.path.clone(),
-            source,
-        })
+        write_document(&self.path, text)
     }
 
     /// Re-reads the file and applies it as a new revision.
@@ -189,6 +194,50 @@ impl ConfigStore {
     }
 }
 
+/// Writes the document atomically next to the configured path.
+///
+/// The write happens before the in-memory swap, so a read-only config file or
+/// a full disk leaves the running snapshot unchanged.
+fn write_document(path: &std::path::Path, text: &str) -> Result<(), ConfigError> {
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config.toml");
+    let temporary = parent.join(format!(".{name}.tmp.{}", std::process::id()));
+    std::fs::write(&temporary, text).map_err(|source| ConfigError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode())
+            .unwrap_or(0o640);
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode)).map_err(
+            |source| ConfigError::Io {
+                path: path.to_path_buf(),
+                source,
+            },
+        )?;
+    }
+    std::fs::rename(&temporary, path).map_err(|source| ConfigError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +245,36 @@ mod tests {
 
     fn store() -> ConfigStore {
         ConfigStore::default()
+    }
+
+    #[test]
+    fn a_plaintext_smtp_password_is_sealed_on_apply() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ferrent-seal-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("config.toml");
+        let store = ConfigStore::load(&path).expect("load");
+        let revision = store
+            .apply_toml(
+                "[notify.smtp]\nenabled = true\nhost = \"h\"\nfrom = \"a@b.c\"\n\
+                 to = [\"a@b.c\"]\npassword = 'plain-secret'\n",
+                0,
+            )
+            .expect("apply");
+        let raw = std::fs::read_to_string(&path).expect("config");
+        assert!(raw.contains("enc:"), "{raw}");
+        assert!(!raw.contains("plain-secret"), "{raw}");
+        assert!(dir.join("secret.key").exists());
+        // Applying the stored document again must not seal the sealed value.
+        let sealed = store.toml();
+        assert!(sealed.contains("enc:"));
+        store.apply_toml(&sealed, revision).expect("reapply");
+        assert_eq!(store.toml(), sealed);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

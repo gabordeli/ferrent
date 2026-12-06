@@ -28,6 +28,7 @@ pub mod rss;
 pub mod rss_service;
 pub mod scheduler;
 pub mod search;
+pub mod secrets;
 pub mod state;
 pub mod store;
 pub mod users;

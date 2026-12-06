@@ -201,6 +201,7 @@ fn quiet_hours_hold_telegram_deliveries() {
                 webhooks: &webhooks,
                 telegram: &telegram,
                 smtp: None,
+                key_path: "",
                 label_filter: "",
             },
             0,

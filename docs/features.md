@@ -15,7 +15,9 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
   könyvtárazárat tart, ezért egy adatkönyvtáron egy daemon fut.
 - **E-mail:** `[notify.smtp]` — a kész/hiba esemény a megadott postaládába
   megy (starttls/implicit/none), a meglévő outbox retryval és dead-letterrel;
-  a `SendTestNotification` is küld.
+  a `SendTestNotification` is küld. A jelszó AES-256-GCM-mel titkosítva áll a
+  configban és az outboxban (`enc:…`), a kulcs a config mellett
+  (`secret.key`, 0600); a GUI Settings → Notifications blokkban szerkeszthető.
 - **Streaming:** `GET /api/torrents/{id}/stream/{file}` a gateway-n, `Range`
   (206 + `Content-Range`); a daemon 256 KiB-os darabokban adja a fájlt, nem
   tölti memóriába. Sequential mellett watch-while-downloading.
