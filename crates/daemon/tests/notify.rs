@@ -76,6 +76,9 @@ fn webhook_delivery(base: &str, secret: &str) -> Delivery {
         label: "movies".to_owned(),
         url: format!("{base}/hook"),
         secret: secret.to_owned(),
+        error: String::new(),
+        save_path: String::new(),
+        clock: String::new(),
         telegram: None,
         smtp: None,
         digest_every_secs: 0,
@@ -100,6 +103,9 @@ fn telegram_delivery(base: &str) -> Delivery {
         label: String::new(),
         url: String::new(),
         secret: String::new(),
+        error: String::new(),
+        save_path: String::new(),
+        clock: String::new(),
         telegram: Some(notify::TelegramTarget {
             api_base: base.to_owned(),
             bot_token: "123:abc".to_owned(),
@@ -207,6 +213,7 @@ fn quiet_hours_hold_telegram_deliveries() {
                 smtp: None,
                 key_path: "",
                 label_filter: "",
+                timezone: &chrono_tz::Europe::Budapest,
             },
             0,
         )

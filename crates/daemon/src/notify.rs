@@ -27,6 +27,8 @@ pub const BACKOFF_BASE_SECS: u64 = 5;
 pub const BACKOFF_CAP_SECS: u64 = 300;
 /// Telegram's message limit.
 pub const TELEGRAM_MAX_CHARS: usize = 4_096;
+/// Longest save path kept in a chat message before a middle elision.
+const MESSAGE_PATH_CHARS: usize = 72;
 /// Default API root (overridable per channel for tests).
 pub const TELEGRAM_API_BASE: &str = "https://api.telegram.org";
 
@@ -210,12 +212,22 @@ pub struct NotifyRules<'a> {
     pub key_path: &'a str,
     /// Global label filter; empty accepts every label.
     pub label_filter: &'a str,
+    /// The notification timezone; the message clock is rendered in it.
+    pub timezone: &'a chrono_tz::Tz,
 }
 
 impl NotifyRules<'_> {
     #[must_use]
     pub fn allows_label(&self, label: &str) -> bool {
         self.label_filter.trim().is_empty() || self.label_filter.trim() == label
+    }
+
+    /// The event time as a wall clock (`14:32`) in the notification timezone.
+    #[must_use]
+    pub fn clock(&self, at_unix: i64) -> String {
+        chrono::DateTime::from_timestamp(at_unix, 0).map_or_else(String::new, |utc| {
+            utc.with_timezone(self.timezone).format("%H:%M").to_string()
+        })
     }
 }
 
@@ -257,6 +269,15 @@ pub struct Delivery {
     pub label: String,
     pub url: String,
     pub secret: String,
+    /// The engine's error text, empty for a healthy event.
+    #[serde(default)]
+    pub error: String,
+    /// Where the torrent lives on disk when the event fired.
+    #[serde(default)]
+    pub save_path: String,
+    /// The event time as a wall clock (`14:32`) in the notification timezone.
+    #[serde(default)]
+    pub clock: String,
     /// Set for Telegram deliveries.
     #[serde(default)]
     pub telegram: Option<TelegramTarget>,
@@ -285,7 +306,9 @@ impl Delivery {
                 "name": self.name,
                 "infohash": self.infohash,
                 "label": self.label,
+                "save_path": self.save_path,
             },
+            "error": self.error,
             "delivery": self.seq,
             "at": self.created_at,
         })
@@ -317,6 +340,12 @@ impl Delivery {
     #[must_use]
     pub fn email_body(&self) -> String {
         let mut body = format!("Event: {}\nTorrent: {}\n", self.event.as_str(), self.name);
+        if !self.error.is_empty() {
+            body.push_str(&format!("Error: {}\n", self.error));
+        }
+        if !self.save_path.is_empty() {
+            body.push_str(&format!("Saved to: {}\n", self.save_path));
+        }
         if !self.label.is_empty() {
             body.push_str(&format!("Label: {}\n", self.label));
         }
@@ -324,6 +353,9 @@ impl Delivery {
             body.push_str(&format!("Info hash: {}\n", self.infohash));
         }
         body.push_str(&format!("Torrent id: {}\n", self.torrent_id));
+        if !self.clock.is_empty() {
+            body.push_str(&format!("At: {}\n", self.clock));
+        }
         body
     }
 
@@ -344,6 +376,12 @@ impl Delivery {
             _ => "Torrent event",
         };
         let mut rows = String::new();
+        if !self.error.is_empty() {
+            rows.push_str(&meta_row("Error", &self.error));
+        }
+        if !self.save_path.is_empty() {
+            rows.push_str(&meta_row("Saved to", &self.save_path));
+        }
         if !self.label.is_empty() {
             rows.push_str(&meta_row("Label", &self.label));
         }
@@ -351,6 +389,9 @@ impl Delivery {
             rows.push_str(&meta_row("Info hash", &self.infohash));
         }
         rows.push_str(&meta_row("Torrent id", &self.torrent_id.to_string()));
+        if !self.clock.is_empty() {
+            rows.push_str(&meta_row("When", &self.clock));
+        }
         format!(
             r#"<div style="background:#f2f5f9;padding:24px">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">{header}
@@ -398,13 +439,23 @@ impl Delivery {
     /// The Telegram message for one delivery.
     #[must_use]
     pub fn telegram_text(&self) -> String {
-        let mut text = format!(
-            "<b>{}</b>\n{}",
-            escape_html(self.event.as_str()),
-            escape_html(&self.name)
-        );
+        let mut text = format!("<b>{}</b>", escape_html(self.event.as_str()));
+        if !self.clock.is_empty() {
+            text.push_str(&format!(" · {}", escape_html(&self.clock)));
+        }
+        text.push('\n');
+        text.push_str(&escape_html(&self.name));
+        if !self.error.is_empty() {
+            text.push_str(&format!("\n{}", escape_html(&self.error)));
+        }
         if !self.label.is_empty() {
             text.push_str(&format!("\nlabel: {}", escape_html(&self.label)));
+        }
+        if !self.save_path.is_empty() {
+            text.push_str(&format!(
+                "\nsaved to: {}",
+                escape_html(&elide_middle(&self.save_path, MESSAGE_PATH_CHARS))
+            ));
         }
         truncate_chars(&text, TELEGRAM_MAX_CHARS)
     }
@@ -416,6 +467,15 @@ impl Delivery {
             format!("telegram:{}:{}", target.chat_id, target.message_thread_id)
         } else {
             format!("webhook:{}", self.url)
+        }
+    }
+
+    /// `14:32 Name`, so a digest row says when it happened.
+    fn clocked_name(&self) -> String {
+        if self.clock.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} {}", self.clock, self.name)
         }
     }
 }
@@ -727,6 +787,9 @@ pub fn enqueue_at(
     if !rules.allows_label(label) {
         return Ok(0);
     }
+    let error = event.error.clone().unwrap_or_default();
+    let save_path = event.save_path.clone();
+    let clock = rules.clock(event.at_unix);
     let mut queued = 0;
     let mut operations = Vec::new();
     let mut next = read_u64(store, NEXT_KEY)?;
@@ -751,6 +814,9 @@ pub fn enqueue_at(
             label: label.to_owned(),
             url: url.to_owned(),
             secret: rule.secret.clone(),
+            error: error.clone(),
+            save_path: save_path.clone(),
+            clock: clock.clone(),
             telegram: None,
             smtp: None,
             // A digest would have to split a JSON body; webhooks stay immediate.
@@ -795,6 +861,9 @@ pub fn enqueue_at(
             label: label.to_owned(),
             url: String::new(),
             secret: String::new(),
+            error: error.clone(),
+            save_path: save_path.clone(),
+            clock: clock.clone(),
             telegram: Some(target),
             smtp: None,
             digest_every_secs: if event.kind == EventKind::Error {
@@ -847,6 +916,9 @@ pub fn enqueue_at(
                 label: label.to_owned(),
                 url: String::new(),
                 secret: String::new(),
+                error: error.clone(),
+                save_path: save_path.clone(),
+                clock: clock.clone(),
                 telegram: None,
                 smtp: Some(target),
                 digest_every_secs: if event.kind == EventKind::Error {
@@ -1129,7 +1201,7 @@ pub fn digest_text(group: &[Delivery]) -> String {
         text.push_str(&format!(
             "\n<b>{}</b> {}",
             escape_html(delivery.event.as_str()),
-            escape_html(&delivery.name)
+            escape_html(&delivery.clocked_name())
         ));
     }
     truncate_chars(&text, TELEGRAM_MAX_CHARS)
@@ -1143,7 +1215,7 @@ pub fn digest_plain(group: &[Delivery]) -> String {
         text.push_str(&format!(
             "- {}: {}\n",
             delivery.event.as_str(),
-            delivery.name
+            delivery.clocked_name()
         ));
     }
     truncate_chars(&text, 8000)
@@ -1198,6 +1270,22 @@ pub fn truncate_chars(text: &str, max: usize) -> String {
     let mut short: String = text.chars().take(max.saturating_sub(1)).collect();
     short.push('…');
     short
+}
+
+/// Shortens a long path in the middle, keeping the leaf name readable.
+///
+/// A tail truncation would cut exactly the part that tells the operator which
+/// folder the torrent landed in.
+fn elide_middle(path: &str, max: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max || max < 8 {
+        return path.to_owned();
+    }
+    let head = max / 3;
+    let tail = max - head - 1;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}…{end}")
 }
 
 /// Removes the dead letters.
@@ -1255,6 +1343,12 @@ impl crate::rpc::AppState {
             let telegram = config.notify.telegram.clone();
             let smtp = config.notify.smtp.clone();
             let label_filter = config.notify.label_filter.clone();
+            let timezone: chrono_tz::Tz = config
+                .notify
+                .timezone
+                .trim()
+                .parse()
+                .unwrap_or(chrono_tz::UTC);
             let key_path = crate::secrets::key_path(self.config.path())
                 .display()
                 .to_string();
@@ -1266,6 +1360,7 @@ impl crate::rpc::AppState {
                     smtp: smtp.enabled.then_some(&smtp),
                     key_path: &key_path,
                     label_filter: &label_filter,
+                    timezone: &timezone,
                 };
                 let mut store = store.lock().expect("state store mutex poisoned");
                 enqueue(&mut **store, &queued, &label, rules).map_err(|error| error.to_string())?;
@@ -1299,6 +1394,12 @@ impl crate::rpc::AppState {
             error: None,
             at_unix: now / 1000,
         };
+        let timezone: chrono_tz::Tz = config
+            .notify
+            .timezone
+            .trim()
+            .parse()
+            .unwrap_or(chrono_tz::UTC);
         let key_path = crate::secrets::key_path(self.config.path())
             .display()
             .to_string();
@@ -1311,6 +1412,7 @@ impl crate::rpc::AppState {
                 smtp: smtp.enabled.then_some(&smtp),
                 key_path: &key_path,
                 label_filter: "",
+                timezone: &timezone,
             };
             let queued = enqueue_at(&mut **store, &event, "", rules, now / 1000)
                 .map_err(|error| error.to_string())?;
@@ -1455,6 +1557,9 @@ mod tests {
             label: String::new(),
             url: String::new(),
             secret: String::new(),
+            error: String::new(),
+            save_path: String::new(),
+            clock: String::new(),
             telegram: None,
             smtp: None,
             digest_every_secs: 0,
@@ -1548,6 +1653,8 @@ mod tests {
         assert!(captured.contains("Torrent: payload"), "{captured}");
     }
 
+    const TEST_TZ: chrono_tz::Tz = chrono_tz::Europe::Budapest;
+
     fn rules<'a>(
         webhooks: &'a [WebhookRule],
         telegram_rules: &'a [TelegramRule],
@@ -1558,6 +1665,7 @@ mod tests {
             smtp: None,
             key_path: "",
             label_filter: "",
+            timezone: &TEST_TZ,
         }
     }
 
@@ -1644,6 +1752,7 @@ mod tests {
             smtp: None,
             key_path: "",
             label_filter: "series",
+            timezone: &TEST_TZ,
         };
         assert_eq!(
             enqueue_at(&mut store, &event(3), "movies", global, 1).expect("queue"),
@@ -1903,6 +2012,9 @@ mod tests {
             label: String::new(),
             url: String::new(),
             secret: String::new(),
+            error: String::new(),
+            save_path: String::new(),
+            clock: String::new(),
             telegram: Some(TelegramTarget {
                 api_base: TELEGRAM_API_BASE.to_owned(),
                 bot_token: "t".to_owned(),
@@ -1924,6 +2036,40 @@ mod tests {
         delivery.name = "x".repeat(5_000);
         assert_eq!(delivery.telegram_text().chars().count(), TELEGRAM_MAX_CHARS);
         assert!(delivery.telegram_text().ends_with('…'));
+    }
+
+    #[test]
+    fn a_message_carries_the_reason_the_folder_and_the_time() {
+        let mut delivery = test_delivery();
+        delivery.name = "Some.Release.2026".to_owned();
+        delivery.error = "tracker returned 403".to_owned();
+        delivery.save_path = "/mnt/usbhdd2/_progress/Some.Release.2026".to_owned();
+        delivery.clock = "14:32".to_owned();
+
+        let text = delivery.telegram_text();
+        assert!(text.starts_with("<b>finished</b> · 14:32"), "{text}");
+        assert!(text.contains("\ntracker returned 403"), "{text}");
+        assert!(text.contains("\nsaved to: /mnt/usbhdd2/"), "{text}");
+
+        let body = delivery.email_body();
+        assert!(body.contains("Error: tracker returned 403\n"), "{body}");
+        assert!(body.contains("Saved to: /mnt/usbhdd2/_progress"), "{body}");
+        assert!(body.ends_with("At: 14:32\n"), "{body}");
+
+        let digest = digest_text(&[delivery.clone()]);
+        assert!(digest.contains("14:32 Some.Release.2026"), "{digest}");
+        assert!(digest_plain(&[delivery]).contains("- finished: 14:32 Some.Release.2026"));
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_leaf_in_the_message() {
+        let long = format!("/mnt/{}sub/deep/Some.Release", "a".repeat(120));
+        let short = elide_middle(&long, 40);
+        assert_eq!(short.chars().count(), 40);
+        assert!(short.contains('…'), "{short}");
+        assert!(short.ends_with("deep/Some.Release"), "{short}");
+        // A path that fits is untouched.
+        assert_eq!(elide_middle("/data/film", 40), "/data/film");
     }
 
     #[test]

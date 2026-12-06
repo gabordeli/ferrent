@@ -24,6 +24,10 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
   perces összesítővel (`mode` + `digest_every_secs` a Telegram- és az SMTP-
   szabályon); a digest az outboxot csoportosítja, üres ablakban nem küld,
   és a **hiba mindig azonnal** megy.
+- **Értesítő tartalom:** az üzenet az esemény helyi idejét (`HH:MM`), a torrent
+  nevét, hibánál a motor hibaüzenetét, befejezésnél a mentési útvonalat viszi
+  (hosszú útvonal középen rövidül); a webhook JSON ugyanezt adja (`error`,
+  `torrent.save_path`), a digest sorai időbélyeggel jelennek meg.
 - **Streaming:** `GET /api/torrents/{id}/stream/{file}` a gateway-n, `Range`
   (206 + `Content-Range`); a daemon 256 KiB-os darabokban adja a fájlt, nem
   tölti memóriába. Sequential mellett watch-while-downloading.
