@@ -116,21 +116,19 @@ Ezek a weboldal „csak a Ferrentben” oszlopához kellenek:
 
 1. **Streaming** – HTTP stream a letöltés közben; a sequential már megvan,
    ez a watch-while-downloading másik fele (#89).
-2. **Extractor** – automatikus kicsomagolás befejezés után (#88).
-3. **Torrent-név átnevezése** – a fájlnév-átnevezés kész (M11-T4), a torrent
-   saját neve még nem szerkeszthető (#86).
-4. **Web options panel** – az első/utolsó darab jelölő már perzisztál (#99);
+2. **Web options panel** – az első/utolsó darab jelölő már perzisztál (#99);
    az auto-managed, ratio és connection mezők még stubok.
-6. **Prevent-suspend** – desktop-only, alacsony prioritás.
-7. **Kereső (több oldal)** – qB-szintű kényelem; plugin-architektúrát igényel
+3. **Prevent-suspend** – desktop-only, alacsony prioritás.
+4. **Kereső (több oldal)** – qB-szintű kényelem; plugin-architektúrát igényel
    (#92).
-8. **SMTP e-mail értesítés** – webhook/Telegram/Web Push van; a Deluge
+5. **SMTP e-mail értesítés** – webhook/Telegram/Web Push van; a Deluge
    Notification plugin e-mailje v1-ben nem cél (#94).
 
 Kész lett 2026-11-25 óta: port-teszt és random port + UPnP mapping státusz
 (#87), darabtérkép (#90), web Import oldal és queue-move (#85), in-app
 updater (#93), magnet add a valódi motorral (#98), DHT/PEX/LSD kapcsolók
-(#100), torrent-név átnevezése (#86), első/utolsó darab boost (#99).
+(#100), torrent-név átnevezése (#86), első/utolsó darab boost (#99),
+Extractor (#88).
 
 ## 6. M10 – Feature parity (lezárva)
 

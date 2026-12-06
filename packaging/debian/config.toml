@@ -47,6 +47,14 @@ token_file = "/etc/ferrent/token"
 # pex = true
 # lsd = true
 
+# [extract]
+# Unpack finished archives. Entries that would leave the target (absolute
+# paths, "..", links) are refused; the torrent itself is never touched.
+# enabled = false
+# target = ""            # empty: the torrent's save path
+# keep_archive = true
+# patterns = ["*.zip", "*.tar.gz", "*.tgz"]
+
 # Optional Prometheus endpoint (M8-T4). Off by default; a token requires
 # `Authorization: Bearer <token>` on every scrape.
 # [metrics]

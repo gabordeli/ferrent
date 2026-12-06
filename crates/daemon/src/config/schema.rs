@@ -59,6 +59,41 @@ pub struct FileConfig {
     pub rss: RssConfig,
     /// Users, roles and password login.
     pub auth: AuthConfig,
+    /// Automatic extraction of finished archives.
+    pub extract: ExtractConfig,
+}
+
+/// Automatic extraction of finished archives.
+///
+/// The extractor only unpacks entries that stay inside the target directory;
+/// links and absolute paths are refused. The torrent itself is untouched: a
+/// failed extraction logs an event and leaves the payload alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExtractConfig {
+    /// Unpack archives when their torrent finishes.
+    pub enabled: bool,
+    /// Where to unpack; empty means the torrent's own save path.
+    pub target: String,
+    /// Keep the archive after a successful extraction.
+    pub keep_archive: bool,
+    /// Case-insensitive glob patterns on the archive's file name.
+    pub patterns: Vec<String>,
+}
+
+impl Default for ExtractConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target: String::new(),
+            keep_archive: true,
+            patterns: vec![
+                "*.zip".to_owned(),
+                "*.tar.gz".to_owned(),
+                "*.tgz".to_owned(),
+            ],
+        }
+    }
 }
 
 /// Interface binding (M8-T4).
@@ -905,6 +940,7 @@ impl FileConfig {
             network: self.network.clone(),
             metrics: self.metrics.clone(),
             compat: self.compat.clone(),
+            extract: self.extract.clone(),
             rss: self.rss.clone(),
             auth: self.auth.clone(),
             env_locked: locked,
@@ -934,6 +970,7 @@ pub struct ResolvedConfig {
     pub compat: CompatConfig,
     pub rss: RssConfig,
     pub auth: AuthConfig,
+    pub extract: ExtractConfig,
     /// Keys whose value came from the environment and cannot be changed by
     /// `SetConfig` until the daemon restarts.
     pub env_locked: BTreeSet<String>,

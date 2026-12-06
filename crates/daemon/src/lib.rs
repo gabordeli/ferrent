@@ -14,6 +14,7 @@ pub mod control;
 pub mod diskguard;
 pub mod eventlog;
 pub mod events;
+pub mod extract;
 pub mod hooks;
 pub mod labels;
 pub mod magnet;

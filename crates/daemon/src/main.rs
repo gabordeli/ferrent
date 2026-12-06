@@ -226,6 +226,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         state.track_magnet(id);
     }
     let _magnet_sweep = ferrent_daemon::magnet::spawn(Arc::clone(&state));
+    let _extractor = ferrent_daemon::extract::spawn(Arc::clone(&state));
     // The token file's token is the built-in admin; configured users add
     // their own identities and roles on top of it.
     if !auth_users.is_empty() {

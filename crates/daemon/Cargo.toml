@@ -88,6 +88,9 @@ toml_edit = "0.22"
 tonic = { version = "0.14", features = ["tls-ring"] }
 chrono = "0.4.45"
 chrono-tz = "0.10.4"
+zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
+tar = "0.4.46"
+flate2 = "1.1.11"
 
 # Free space and filesystem identity: statvfs/st_dev on Unix, the Win32
 # volume and disk-space calls on Windows.

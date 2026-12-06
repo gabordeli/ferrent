@@ -5,8 +5,8 @@ mérés és a nyitott hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.
 
 ## Funkcióhiány
 
-- Nincs kicsomagoló (extractor), többoldalas kereső és HTTP streaming; a
-  Deluge- és uTorrent-import viszont kész
+- Nincs többoldalas kereső és HTTP streaming; a kicsomagoló (zip/tar.gz)
+  és a Deluge-/uTorrent-import viszont kész
   (`ferrent-cli import-deluge` / `import-utorrent`,
   [docs/deluge-migration.md](deluge-migration.md),
   [docs/utorrent-migration.md](utorrent-migration.md)).
