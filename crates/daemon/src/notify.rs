@@ -355,12 +355,9 @@ impl Delivery {
             r#"<div style="background:#f2f5f9;padding:24px">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">
     <div style="background:#0d1b2a;padding:18px 24px">
-      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-        <td width="40" height="40" align="center" style="background:#8ee7ff;border-radius:10px;color:#0d1b2a;font:700 24px/40px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">F</td>
-        <td style="padding-left:12px;color:#8ee7ff;font:600 12px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;letter-spacing:0.14em">FERRENT</td>
-      </tr></table>
+      <img src="cid:ferrent-logo" width="40" height="40" alt="Ferrent" style="display:block;border:0;border-radius:10px">
+      <div style="margin-top:10px;color:#8ee7ff;font-size:12px;letter-spacing:0.14em;font-weight:600;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">FERRENT</div>
     </div>
-    <div style="padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
       <div style="display:inline-block;background:{accent};color:#ffffff;font-size:11px;font-weight:600;letter-spacing:0.06em;padding:4px 10px;border-radius:999px">{event}</div>
       <h1 style="margin:14px 0 4px;font-size:20px;line-height:1.3;color:#0d1b2a">{title}</h1>
       <p style="margin:0 0 18px;font-size:15px;line-height:1.4;color:#334155">{name}</p>
@@ -388,11 +385,9 @@ impl Delivery {
         format!(
             r#"<div style="background:#f2f5f9;padding:24px">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">
-    <div style="background:#0d1b2a;padding:18px 24px">
-      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-        <td width="40" height="40" align="center" style="background:#8ee7ff;border-radius:10px;color:#0d1b2a;font:700 24px/40px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">F</td>
-        <td style="padding-left:12px;color:#8ee7ff;font:600 12px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;letter-spacing:0.14em">FERRENT</td>
-      </tr></table>
+<div style="background:#0d1b2a;padding:18px 24px">
+      <img src="cid:ferrent-logo" width="40" height="40" alt="Ferrent" style="display:block;border:0;border-radius:10px">
+      <div style="margin-top:10px;color:#8ee7ff;font-size:12px;letter-spacing:0.14em;font-weight:600;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">FERRENT</div>
     </div>
     <div style="padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155">{rows}</div>
     <div style="padding:14px 24px;border-top:1px solid #eef1f5;color:#7b8a9e;font-size:12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
@@ -512,14 +507,19 @@ pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) 
         }
     }
     // `text` carries the Telegram digest markup; e-mail sends its own parts.
-    use lettre::message::MultiPart;
-    // No image part: a shared mailbox provider rejects the attachment shape as
-    // spam, and the brand mark is drawn in the HTML card instead.
+    use lettre::message::header::{ContentDisposition, ContentId, ContentType};
+    use lettre::message::{MultiPart, SinglePart};
     let (body, html) = match text {
         Some(digest) => (digest.to_owned(), delivery.email_digest_html(digest)),
         None => (delivery.email_body(), delivery.email_html()),
     };
-    let message = MultiPart::alternative_plain_html(body, html);
+    let alternative = MultiPart::alternative_plain_html(body, html);
+    let logo = SinglePart::builder()
+        .header(ContentType::parse("image/png").expect("static content type"))
+        .header(ContentId::from("ferrent-logo".to_owned()))
+        .header(ContentDisposition::inline())
+        .body(EMAIL_LOGO.to_vec());
+    let message = MultiPart::related().multipart(alternative).singlepart(logo);
     let email = match builder.multipart(message) {
         Ok(email) => email,
         Err(error) => return SendOutcome::failed(None, error.to_string()),
@@ -1104,6 +1104,9 @@ pub fn digest_plain(group: &[Delivery]) -> String {
     truncate_chars(&text, 8000)
 }
 
+/// Logo embedded in the notification e-mail (96 px, sent as a CID part).
+const EMAIL_LOGO: &[u8] = include_bytes!("../assets/ferrent-logo-96.png");
+
 /// Escapes the three characters Telegram's HTML mode interprets.
 #[must_use]
 pub fn escape_html(text: &str) -> String {
@@ -1467,10 +1470,12 @@ mod tests {
         );
         // The parts are quoted-printable, so a long word may carry a soft break.
         let decoded = captured.replace("=\r\n", "").replace("=\n", "");
-        // Multipart alternative: the HTML card carries the drawn brand mark.
+        // The card and the inline logo travel together.
+        assert!(captured.contains("multipart/related"), "{captured}");
         assert!(captured.contains("multipart/alternative"), "{captured}");
+        assert!(captured.contains("cid:ferrent-logo"), "{captured}");
+        assert!(captured.contains("image/png"), "{captured}");
         assert!(decoded.contains("FERRENT"), "{decoded}");
-        assert!(!captured.contains("multipart/related"), "{captured}");
         // Plain text: no Telegram HTML leaks into the alternative.
         let plain = captured.split("text/html").next().unwrap_or_default();
         assert!(!plain.contains("<b>"), "{captured}");

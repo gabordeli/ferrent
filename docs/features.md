@@ -18,6 +18,8 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
   a `SendTestNotification` is küld. A jelszó AES-256-GCM-mel titkosítva áll a
   configban és az outboxban (`enc:…`), a kulcs a config mellett
   (`secret.key`, 0600); a GUI Settings → Notifications blokkban szerkeszthető.
+  A levél kártyája a logót **beágyazott képként** viszi (CID); néhány ingyenes
+  szolgáltató ezt spamnak minősíti — a saját domain relayje átengedi.
 - **Kézbesítési mód csatornánként:** `immediate` vagy `digest` 5/15/30/60
   perces összesítővel (`mode` + `digest_every_secs` a Telegram- és az SMTP-
   szabályon); a digest az outboxot csoportosítja, üres ablakban nem küld,
