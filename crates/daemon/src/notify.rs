@@ -272,6 +272,23 @@ impl Delivery {
         format!("Ferrent: {} {name}", self.event.as_str(), name = self.name)
     }
 
+    /// Plain-text body of the e-mail delivery.
+    ///
+    /// Telegram's HTML markup would show up as literal tags in a text mail, so
+    /// the mailbox gets its own lines.
+    #[must_use]
+    pub fn email_body(&self) -> String {
+        let mut body = format!("Event: {}\nTorrent: {}\n", self.event.as_str(), self.name);
+        if !self.label.is_empty() {
+            body.push_str(&format!("Label: {}\n", self.label));
+        }
+        if !self.infohash.is_empty() {
+            body.push_str(&format!("Info hash: {}\n", self.infohash));
+        }
+        body.push_str(&format!("Torrent id: {}\n", self.torrent_id));
+        body
+    }
+
     /// The Telegram message for one delivery.
     #[must_use]
     pub fn telegram_text(&self) -> String {
@@ -372,7 +389,9 @@ pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) 
             Err(error) => return SendOutcome::failed(None, format!("to {address}: {error}")),
         }
     }
-    let body = text.map_or_else(|| delivery.telegram_text(), str::to_owned);
+    // `text` carries the Telegram digest markup; e-mail sends its own body.
+    let _ = text;
+    let body = delivery.email_body();
     let email = match builder.body(body) {
         Ok(email) => email,
         Err(error) => return SendOutcome::failed(None, error.to_string()),
@@ -1269,7 +1288,7 @@ mod tests {
             to: vec!["ops@example.org".to_owned()],
             tls: "none".to_owned(),
         };
-        let outcome = send_email(&test_delivery(), &target, Some("hello body"));
+        let outcome = send_email(&test_delivery(), &target, None);
         assert!(
             outcome
                 .status
@@ -1281,7 +1300,10 @@ mod tests {
             captured.contains("Subject: Ferrent: finished payload"),
             "{captured}"
         );
-        assert!(captured.contains("hello body"), "{captured}");
+        // Plain text: no Telegram HTML leaks into the mailbox.
+        assert!(!captured.contains("<b>"), "{captured}");
+        assert!(captured.contains("Event: finished"), "{captured}");
+        assert!(captured.contains("Torrent: payload"), "{captured}");
     }
 
     fn rules<'a>(
