@@ -64,6 +64,8 @@ class Session {
     bool force_recheck(uint64_t id);
     bool set_sequential(uint64_t id, bool on);
     bool set_super_seeding(uint64_t id, bool on);
+    /// Boosts (or releases) the first and the last piece of the torrent.
+    bool set_piece_boost(uint64_t id, bool first, bool last);
     bool add_tracker(uint64_t id, rust::Str url);
     bool remove_tracker(uint64_t id, rust::Str url);
     rust::Vec<rust::String> web_seeds(uint64_t id) const;

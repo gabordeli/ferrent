@@ -16,10 +16,10 @@ use ferrent_protocol::v1::{
     ListTorrentsRequest, ListUsersRequest, PreviewRssFeedRequest, RecheckTorrentRequest,
     RefreshBlocklistRequest, RemoveTrackerRequest, RenameTorrentFileRequest, RenameTorrentRequest,
     RotateUserTokenRequest, RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest,
-    SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
-    SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
-    SortField, TestListenPortRequest, Torrent, TorrentFile, TorrentPeer, TorrentTracker,
-    UpdateLabelRequest,
+    SetConfigRequest, SetFilePrioritiesRequest, SetPieceBoostRequest, SetSequentialRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest,
+    SetWebSeedsRequest, SortField, TestListenPortRequest, Torrent, TorrentFile, TorrentPeer,
+    TorrentTracker, UpdateLabelRequest,
 };
 
 use crate::config::ServerProfile;
@@ -304,6 +304,25 @@ pub async fn set_sequential(client: &AuthClient, id: u64, on: bool) -> Result<()
     let mut client = client.clone();
     client
         .set_sequential(SetSequentialRequest { id, on })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
+    Ok(())
+}
+
+/// Boosts or releases the first and the last piece of a torrent.
+pub async fn set_piece_boost(
+    client: &AuthClient,
+    id: u64,
+    first: bool,
+    last: bool,
+) -> Result<(), String> {
+    let mut client = client.clone();
+    client
+        .set_piece_boost(SetPieceBoostRequest {
+            id,
+            first: Some(first),
+            last: Some(last),
+        })
         .await
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
     Ok(())

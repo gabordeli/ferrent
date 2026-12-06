@@ -157,6 +157,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/torrents/{id}/rename-file", post(api::rename_file))
         .route("/api/torrents/{id}/rename", post(api::rename_torrent))
+        .route("/api/torrents/{id}/piece-boost", post(api::set_piece_boost))
         .route("/api/config", get(api::config).put(api::set_config))
         .route("/api/torrents/{id}/pause", post(api::pause))
         .route("/api/torrents/{id}/resume", post(api::resume))

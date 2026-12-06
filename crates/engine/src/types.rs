@@ -64,6 +64,10 @@ pub struct TorrentStatus {
     pub sequential: bool,
     /// The torrent seeds without advertising itself as a full seed.
     pub super_seeding: bool,
+    /// The first piece is boosted, so the head of the payload is usable early.
+    pub first_piece: bool,
+    /// The last piece is boosted (media tails, end-of-archive metadata).
+    pub last_piece: bool,
 }
 
 /// Direction of a queue move.

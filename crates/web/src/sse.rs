@@ -101,6 +101,8 @@ pub fn torrent_json(torrent: &Torrent) -> Map<String, Value> {
     map.insert("pause_reasons".to_owned(), json!(torrent.pause_reasons));
     map.insert("sequential".to_owned(), json!(torrent.sequential));
     map.insert("super_seeding".to_owned(), json!(torrent.super_seeding));
+    map.insert("first_piece".to_owned(), json!(torrent.first_piece));
+    map.insert("last_piece".to_owned(), json!(torrent.last_piece));
     map
 }
 

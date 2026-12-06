@@ -226,6 +226,14 @@ struct Session::Impl {
         out.queue_position = static_cast<int>(status.queue_position);
         out.sequential = handle.is_sequential_download();
         out.super_seeding = handle.super_seeding();
+        // A boosted piece carries the "high" priority (7). A magnet without the
+        // metadata has no piece indexes to ask about yet.
+        if (auto info = handle.torrent_file(); info && info->num_pieces() > 0) {
+            auto const boost = lt::download_priority_t(7);
+            out.first_piece = handle.piece_priority(lt::piece_index_t(0)) == boost;
+            out.last_piece =
+                handle.piece_priority(lt::piece_index_t(info->num_pieces() - 1)) == boost;
+        }
         return out;
     }
 };
@@ -509,6 +517,24 @@ void Session::set_network_settings(rust::Str proxy_type, rust::Str proxy_host,
     // switches only affect the public swarm.
     impl_->pex = pex;
     impl_->session.apply_settings(pack);
+}
+
+bool Session::set_piece_boost(uint64_t id, bool first, bool last) {
+    auto it = impl_->handles.find(id);
+    if (it == impl_->handles.end()) {
+        return false;
+    }
+    auto info = it->second.torrent_file();
+    if (!info || info->num_pieces() == 0) {
+        return false;
+    }
+    // 4 is the normal priority; 7 is the highest one libtorrent accepts.
+    auto const normal = lt::download_priority_t(4);
+    auto const boost = lt::download_priority_t(7);
+    it->second.piece_priority(lt::piece_index_t(0), first ? boost : normal);
+    it->second.piece_priority(lt::piece_index_t(info->num_pieces() - 1),
+                              last ? boost : normal);
+    return true;
 }
 
 bool Session::set_torrent_limits(uint64_t id, uint64_t download_rate_limit,

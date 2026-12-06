@@ -136,6 +136,20 @@ pub trait TorrentEngine: Send + 'static {
         Ok(())
     }
 
+    /// Boosts (or releases) the first and the last piece of a torrent.
+    ///
+    /// A magnet without metadata has no piece indexes yet; the engine reports
+    /// the request as unsupported until the info dict arrives.
+    fn set_piece_boost(
+        &mut self,
+        id: TorrentId,
+        first: bool,
+        last: bool,
+    ) -> Result<(), EngineError> {
+        let _ = (id, first, last);
+        Ok(())
+    }
+
     /// Adds one announce URL to a torrent.
     fn add_tracker(&mut self, id: TorrentId, url: &str) -> Result<(), EngineError> {
         let _ = (id, url);

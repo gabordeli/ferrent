@@ -248,7 +248,8 @@ torrent 7: sequential on, super seeding off
 ```
 
 `--sequential` / `--no-sequential`, `--super-seeding` / `--no-super-seeding`;
-legalább az egyik pár kell. `--json`: `{"ok", "id", "set": {...}}`.
+legalább az egyik pár kell; a darab-boost `--first-piece` / `--no-first-piece` és
+`--last-piece` / `--no-last-piece`. `--json`: `{"ok", "id", "set": {...}}`.
 
 ### `ferrent-cli pause <id>` / `ferrent-cli resume <id>`
 

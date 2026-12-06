@@ -137,6 +137,8 @@ interface FerrentTorrent {
   pause_reasons?: number;
   sequential?: boolean;
   super_seeding?: boolean;
+  first_piece?: boolean;
+  last_piece?: boolean;
 }
 
 function torrentOf(row: FerrentTorrent): Torrent {
@@ -525,7 +527,8 @@ export function getTorrentOptions(
       id,
       options: {
         sequential_download: torrent.sequential ?? false,
-        prioritize_first_last_pieces: false,
+        prioritize_first_last_pieces:
+          (torrent.first_piece ?? false) && (torrent.last_piece ?? false),
         auto_managed: true,
         super_seeding: torrent.super_seeding ?? false,
         stop_at_ratio: false,
@@ -548,6 +551,10 @@ export async function setTorrentOptions(
   if (payload.super_seeding !== undefined) {
     await setSuperSeeding(id, payload.super_seeding);
   }
+  if (payload.prioritize_first_last_pieces !== undefined) {
+    const on = payload.prioritize_first_last_pieces;
+    await setPieceBoost(id, on, on);
+  }
   if (
     payload.max_connections !== undefined ||
     payload.max_upload_slots !== undefined
@@ -558,6 +565,17 @@ export async function setTorrentOptions(
     });
   }
   return getTorrentOptions(id);
+}
+
+export function setPieceBoost(
+  id: string,
+  first: boolean,
+  last: boolean,
+): Promise<{ id: string; first_piece: boolean; last_piece: boolean }> {
+  return request(`/api/torrents/${encodeURIComponent(id)}/piece-boost`, {
+    method: "POST",
+    body: JSON.stringify({ first, last }),
+  });
 }
 
 export function setSequential(

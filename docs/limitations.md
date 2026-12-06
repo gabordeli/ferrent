@@ -10,9 +10,9 @@ mérés és a nyitott hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.
   (`ferrent-cli import-deluge` / `import-utorrent`,
   [docs/deluge-migration.md](deluge-migration.md),
   [docs/utorrent-migration.md](utorrent-migration.md)).
-- Nincs torrent-név-átnevezés (a fájlnév-átnevezés kész), és nincs
-  darabszintű első/utolsó darab priorizálás; a darabtérkép nézet viszont
-  kész (GUI/web/CLI).
+- A torrent-név átnevezhető (és a darabtérkép nézet kész), a
+  darabszintű első/utolsó darab boost is (és a web options panel
+  perzisztálja); a fájlnevek érintetlenek maradnak.
 - Nincs SMTP e-mail értesítés (webhook, Telegram és Web Push van); v1-ben
   nem cél.
 - Nincs prevent-suspend (desktop-only, alacsony prioritás).

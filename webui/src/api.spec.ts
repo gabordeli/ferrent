@@ -45,6 +45,7 @@ import {
   removeTracker,
   renameFile,
   renameTorrent,
+  setPieceBoost,
   resumeSession,
   resumeTorrent,
   setFilePriorities,
@@ -629,6 +630,16 @@ describe("daemon detail endpoints", () => {
     expect(result.options.sequential_download).toBe(true);
     expect(result.options.super_seeding).toBe(true);
     expect(calls[0].url).toBe("/api/torrents/7");
+  });
+
+  it("boosts the first and last piece", async () => {
+    mockFetch({ id: 7, first_piece: true, last_piece: true });
+    await setPieceBoost("7", true, true);
+    expect(calls[0].url).toBe("/api/torrents/7/piece-boost");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      first: true,
+      last: true,
+    });
   });
 
   it("renames the torrent in the listing", async () => {

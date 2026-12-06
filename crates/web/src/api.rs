@@ -21,8 +21,8 @@ use ferrent_protocol::v1::{
     ListTorrentsRequest, MoveTorrentRequest, PauseTorrentRequest, QueueDirection,
     RecheckTorrentRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
     RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest, SetConfigRequest,
-    SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
-    SetWebSeedsRequest, SortField, Torrent, TorrentState,
+    SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
+    SetTorrentLimitsRequest, SetWebSeedsRequest, SortField, Torrent, TorrentState,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1037,6 +1037,41 @@ pub async fn rename_torrent(
     let torrent =
         torrent.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "torrent not found"))?;
     Ok(Json(json!({ "id": id, "name": torrent.name })).into_response())
+}
+
+/// Body of a piece boost; both flags are independent.
+#[derive(Debug, Deserialize)]
+pub struct PieceBoostBody {
+    pub first: bool,
+    pub last: bool,
+}
+
+/// `POST /api/torrents/{id}/piece-boost`
+pub async fn set_piece_boost(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    Path(id): Path<u64>,
+    Json(body): Json<PieceBoostBody>,
+) -> Result<Response, ApiError> {
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
+    let torrent = client
+        .set_piece_boost(SetPieceBoostRequest {
+            id,
+            first: Some(body.first),
+            last: Some(body.last),
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner()
+        .torrent
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "torrent not found"))?;
+    Ok(Json(json!({
+        "id": id,
+        "first_piece": torrent.first_piece,
+        "last_piece": torrent.last_piece,
+    }))
+    .into_response())
 }
 
 /// `GET /api/config`

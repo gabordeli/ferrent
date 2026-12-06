@@ -2664,6 +2664,12 @@ impl App {
                 self.open_rename_torrent(menu.row);
                 Task::none()
             }
+            MenuAction::ToggleFirstPiece => {
+                self.toggle_piece_boost(menu.row, !menu.first_piece, menu.last_piece)
+            }
+            MenuAction::ToggleLastPiece => {
+                self.toggle_piece_boost(menu.row, menu.first_piece, !menu.last_piece)
+            }
             MenuAction::ToggleSequential => {
                 self.toggle_flag(menu.row, Flag::Sequential, !menu.sequential)
             }
@@ -2820,6 +2826,8 @@ impl App {
             paused,
             sequential: torrent.sequential,
             super_seeding: torrent.super_seeding,
+            first_piece: torrent.first_piece,
+            last_piece: torrent.last_piece,
         });
         self.status = format!("{} selected", self.selected.len());
         Task::none()
@@ -3270,6 +3278,18 @@ impl App {
                     Flag::SuperSeeding => connection::set_super_seeding(&client, id, on).await,
                 }
             },
+            Message::FlagFinished,
+        )
+    }
+
+    /// Boosts or releases the first/last piece and refreshes the row.
+    fn toggle_piece_boost(&mut self, id: u64, first: bool, last: bool) -> Task<Message> {
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        self.set_notice(i18n::t("Piece priority updated"));
+        Task::perform(
+            async move { connection::set_piece_boost(&client, id, first, last).await },
             Message::FlagFinished,
         )
     }

@@ -20,9 +20,10 @@ use ferrent_protocol::v1::{
     RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
     RemoveTrackerRequest, RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest,
     RotateUserTokenRequest, RssRule, ScanAutoAddRequest, SendTestNotificationRequest,
-    SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
-    SetTorrentLabelRequest, SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest,
-    SetWebSeedsRequest, SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
+    SetConfigRequest, SetFilePrioritiesRequest, SetPieceBoostRequest, SetSequentialRequest,
+    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
+    SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest, SortField,
+    TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -309,6 +310,18 @@ enum Command {
         /// Turn super seeding off.
         #[arg(long = "no-super-seeding", overrides_with = "super_seeding")]
         no_super_seeding: bool,
+        /// Request the first piece at the highest priority.
+        #[arg(long = "first-piece", overrides_with = "no_first_piece")]
+        first_piece: bool,
+        /// Release the first piece back to normal priority.
+        #[arg(long = "no-first-piece", overrides_with = "first_piece")]
+        no_first_piece: bool,
+        /// Request the last piece at the highest priority.
+        #[arg(long = "last-piece", overrides_with = "no_last_piece")]
+        last_piece: bool,
+        /// Release the last piece back to normal priority.
+        #[arg(long = "no-last-piece", overrides_with = "last_piece")]
+        no_last_piece: bool,
     },
     /// Pause a torrent.
     Pause {
@@ -1651,6 +1664,10 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             no_sequential,
             super_seeding,
             no_super_seeding,
+            first_piece,
+            no_first_piece,
+            last_piece,
+            no_last_piece,
         } => {
             let sequential = match (sequential, no_sequential) {
                 (true, _) => Some(true),
@@ -1662,10 +1679,24 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 (_, true) => Some(false),
                 _ => None,
             };
-            if sequential.is_none() && super_seeding.is_none() {
+            let boost_first = match (first_piece, no_first_piece) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            };
+            let boost_last = match (last_piece, no_last_piece) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            };
+            if sequential.is_none()
+                && super_seeding.is_none()
+                && boost_first.is_none()
+                && boost_last.is_none()
+            {
                 return Err(CliError::Config(
-                    "nothing to set: pass --sequential/--no-sequential or \
-                     --super-seeding/--no-super-seeding"
+                    "nothing to set: pass --sequential/--no-sequential, \
+                     --super-seeding/--no-super-seeding or the piece flags"
                         .to_owned(),
                 ));
             }
@@ -1682,6 +1713,21 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     .await?;
                 applied.insert("super_seeding".to_owned(), json!(on));
             }
+            if boost_first.is_some() || boost_last.is_some() {
+                let torrent = client
+                    .set_piece_boost(SetPieceBoostRequest {
+                        id,
+                        first: boost_first,
+                        last: boost_last,
+                    })
+                    .await?
+                    .into_inner()
+                    .torrent;
+                if let Some(torrent) = torrent {
+                    applied.insert("first_piece".to_owned(), json!(torrent.first_piece));
+                    applied.insert("last_piece".to_owned(), json!(torrent.last_piece));
+                }
+            }
             if json {
                 output::print_json(&json!({ "ok": true, "id": id, "set": applied }));
             } else {
@@ -1691,6 +1737,12 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 }
                 if let Some(on) = super_seeding {
                     parts.push(format!("super seeding {}", if on { "on" } else { "off" }));
+                }
+                if let Some(on) = boost_first {
+                    parts.push(format!("first piece {}", if on { "on" } else { "off" }));
+                }
+                if let Some(on) = boost_last {
+                    parts.push(format!("last piece {}", if on { "on" } else { "off" }));
                 }
                 println!("torrent {id}: {}", parts.join(", "));
             }

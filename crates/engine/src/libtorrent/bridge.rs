@@ -20,6 +20,8 @@ pub(crate) mod ffi {
         queue_position: i32,
         sequential: bool,
         super_seeding: bool,
+        first_piece: bool,
+        last_piece: bool,
     }
 
     struct FfiAddResult {
@@ -182,6 +184,7 @@ pub(crate) mod ffi {
         fn force_recheck(self: Pin<&mut Session>, id: u64) -> bool;
         fn set_sequential(self: Pin<&mut Session>, id: u64, on: bool) -> bool;
         fn set_super_seeding(self: Pin<&mut Session>, id: u64, on: bool) -> bool;
+        fn set_piece_boost(self: Pin<&mut Session>, id: u64, first: bool, last: bool) -> bool;
         fn add_tracker(self: Pin<&mut Session>, id: u64, url: &str) -> bool;
         fn remove_tracker(self: Pin<&mut Session>, id: u64, url: &str) -> bool;
         fn web_seeds(self: &Session, id: u64) -> Vec<String>;

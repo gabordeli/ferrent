@@ -119,10 +119,8 @@ Ezek a weboldal „csak a Ferrentben” oszlopához kellenek:
 2. **Extractor** – automatikus kicsomagolás befejezés után (#88).
 3. **Torrent-név átnevezése** – a fájlnév-átnevezés kész (M11-T4), a torrent
    saját neve még nem szerkeszthető (#86).
-4. **Darabszintű első/utolsó darab prioritás** – a darabtérkép nézet kész
-   (#90), a first/last piece jelölő nem perzisztál (#99).
-5. **Web options panel** – a jelölők közül az első/utolsó darab még nem
-   perzisztál; az auto-managed, ratio és connection mezők sem (#99).
+4. **Web options panel** – az első/utolsó darab jelölő már perzisztál (#99);
+   az auto-managed, ratio és connection mezők még stubok.
 6. **Prevent-suspend** – desktop-only, alacsony prioritás.
 7. **Kereső (több oldal)** – qB-szintű kényelem; plugin-architektúrát igényel
    (#92).
@@ -132,7 +130,7 @@ Ezek a weboldal „csak a Ferrentben” oszlopához kellenek:
 Kész lett 2026-11-25 óta: port-teszt és random port + UPnP mapping státusz
 (#87), darabtérkép (#90), web Import oldal és queue-move (#85), in-app
 updater (#93), magnet add a valódi motorral (#98), DHT/PEX/LSD kapcsolók
-(#100).
+(#100), torrent-név átnevezése (#86), első/utolsó darab boost (#99).
 
 ## 6. M10 – Feature parity (lezárva)
 

@@ -127,6 +127,8 @@ fn status_from_spec(id: TorrentId, spec: AddTorrent, infohash: String) -> Torren
         queue_position: 0,
         sequential: false,
         super_seeding: false,
+        first_piece: false,
+        last_piece: false,
     }
 }
 

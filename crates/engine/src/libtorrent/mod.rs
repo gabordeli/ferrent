@@ -105,6 +105,12 @@ enum Command {
         on: bool,
         reply: Sender<Result<(), EngineError>>,
     },
+    SetPieceBoost {
+        id: TorrentId,
+        first: bool,
+        last: bool,
+        reply: Sender<Result<(), EngineError>>,
+    },
     AddTracker {
         id: TorrentId,
         url: String,
@@ -358,6 +364,22 @@ impl TorrentEngine for LibtorrentEngine {
     fn set_super_seeding(&mut self, id: TorrentId, on: bool) -> Result<(), EngineError> {
         let (reply, response) = mpsc::channel();
         self.send(Command::SetSuperSeeding { id, on, reply })?;
+        Self::recv(response)
+    }
+
+    fn set_piece_boost(
+        &mut self,
+        id: TorrentId,
+        first: bool,
+        last: bool,
+    ) -> Result<(), EngineError> {
+        let (reply, response) = mpsc::channel();
+        self.send(Command::SetPieceBoost {
+            id,
+            first,
+            last,
+            reply,
+        })?;
         Self::recv(response)
     }
 
@@ -735,6 +757,19 @@ fn run_worker(
                 };
                 let _ = reply.send(result);
             }
+            Ok(Command::SetPieceBoost {
+                id,
+                first,
+                last,
+                reply,
+            }) => {
+                let result = if session.pin_mut().set_piece_boost(id, first, last) {
+                    Ok(())
+                } else {
+                    Err(EngineError::NotFound { id })
+                };
+                let _ = reply.send(result);
+            }
             Ok(Command::AddTracker { id, url, reply }) => {
                 let result = if session.pin_mut().add_tracker(id, &url) {
                     Ok(())
@@ -994,6 +1029,8 @@ fn convert_status(status: FfiStatus) -> TorrentStatus {
         queue_position: status.queue_position,
         sequential: status.sequential,
         super_seeding: status.super_seeding,
+        first_piece: status.first_piece,
+        last_piece: status.last_piece,
     }
 }
 
@@ -1455,6 +1492,68 @@ mod tests {
         assert_eq!(engine.discovery(), (false, false, false));
         engine.set_settings(EngineSettings::default());
         assert_eq!(engine.discovery(), (true, true, true));
+    }
+
+    #[test]
+    fn piece_boost_survives_a_resume_roundtrip() {
+        let dir = temp_dir("libtorrent-boost");
+        let mut engine = LibtorrentEngine::new(EngineSettings::default());
+        let id = engine
+            .add_torrent(AddTorrent {
+                name: "payload.bin".to_owned(),
+                total_bytes: FIXTURE.len() as u64,
+                source: TorrentSource::Metainfo(FIXTURE.to_vec()),
+                save_path: dir.clone(),
+                resume_data: None,
+            })
+            .expect("add");
+        assert!(
+            !engine.status(id).expect("status").first_piece,
+            "no boost by default"
+        );
+        // The fixture is a single-piece torrent, so both flags point at the
+        // same piece: they have to be set and released together here.
+        engine.set_piece_boost(id, true, true).expect("boost");
+        let status = engine.status(id).expect("status");
+        assert!(status.first_piece && status.last_piece);
+
+        engine.request_resume_data(id).expect("request resume");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let resume = loop {
+            if let Some(data) = engine.take_resume_data(id).expect("take resume") {
+                break data;
+            }
+            assert!(Instant::now() < deadline, "no resume data");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        engine.remove(id, false).expect("remove");
+        drop(engine);
+
+        let mut engine = LibtorrentEngine::new(EngineSettings::default());
+        engine
+            .restore_torrent(
+                id,
+                AddTorrent {
+                    name: "payload.bin".to_owned(),
+                    total_bytes: FIXTURE.len() as u64,
+                    source: TorrentSource::Metainfo(FIXTURE.to_vec()),
+                    save_path: dir.clone(),
+                    resume_data: Some(resume),
+                },
+                true,
+            )
+            .expect("restore");
+        let status = engine.status(id).expect("status");
+        assert!(
+            status.first_piece && status.last_piece,
+            "the resume data keeps the boosted piece"
+        );
+
+        engine.set_piece_boost(id, false, false).expect("release");
+        let status = engine.status(id).expect("status");
+        assert!(!status.first_piece && !status.last_piece);
+        engine.remove(id, false).expect("remove");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

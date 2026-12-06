@@ -42,13 +42,13 @@ use ferrent_protocol::v1::{
     RevokeSessionResponse, RotateUserTokenRequest, RotateUserTokenResponse, RssPreviewItem,
     ScanAutoAddRequest, ScanAutoAddResponse, SendTestNotificationRequest,
     SendTestNotificationResponse, SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest,
-    SetFilePrioritiesResponse, SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest,
-    SetSuperSeedingResponse, SetTorrentLabelRequest, SetTorrentLabelResponse,
-    SetTorrentLimitsRequest, SetTorrentLimitsResponse, SetUserPasswordRequest,
-    SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse, SetWebSeedsRequest,
-    SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest, TestListenPortResponse,
-    Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState, TorrentTracker,
-    UpdateLabelRequest, UserInfo, WatchRequest, WatchResponse,
+    SetFilePrioritiesResponse, SetPieceBoostRequest, SetPieceBoostResponse, SetSequentialRequest,
+    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
+    SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse,
+    SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse,
+    SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest,
+    TestListenPortResponse, Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState,
+    TorrentTracker, UpdateLabelRequest, UserInfo, WatchRequest, WatchResponse,
 };
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -1694,6 +1694,34 @@ impl Ferrent for FerrentService {
         Ok(Response::new(SetSuperSeedingResponse {}))
     }
 
+    async fn set_piece_boost(
+        &self,
+        request: Request<SetPieceBoostRequest>,
+    ) -> Result<Response<SetPieceBoostResponse>, Status> {
+        self.state.auth.check_write(request.metadata())?;
+        let request = request.into_inner();
+        let id = request.id;
+        // An unset flag keeps the current value, so a caller can flip one of
+        // the two without reading the torrent first.
+        let current = self
+            .state
+            .mirror
+            .get(id)
+            .ok_or_else(|| Status::not_found(format!("torrent {id} not found")))?;
+        let first = request.first.unwrap_or(current.first_piece);
+        let last = request.last.unwrap_or(current.last_piece);
+        let status = self
+            .with_engine(move |engine| {
+                engine.set_piece_boost(id, first, last)?;
+                engine.status(id)
+            })
+            .await?;
+        self.state.mirror.apply(EngineEvent::Added(status.clone()));
+        Ok(Response::new(SetPieceBoostResponse {
+            torrent: Some(to_proto_torrent(status)),
+        }))
+    }
+
     async fn add_tracker(
         &self,
         request: Request<AddTrackerRequest>,
@@ -2781,6 +2809,8 @@ fn to_proto_torrent(status: TorrentStatus) -> Torrent {
         label: String::new(),
         sequential: status.sequential,
         super_seeding: status.super_seeding,
+        first_piece: status.first_piece,
+        last_piece: status.last_piece,
     }
 }
 
