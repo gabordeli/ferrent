@@ -368,6 +368,8 @@ enum Message {
     NotifySmtpEnabled(bool),
     NotifySmtpField(settings::SmtpField, String),
     NotifyDigest(settings::DigestChoice),
+    NotifyTelegramFindChat,
+    NotifyTelegramChatFound(Result<String, String>),
     NotifySmtpDigest(settings::DigestChoice),
     NotifyWebhookEnabled(bool),
     NotifyTest,
@@ -2092,6 +2094,40 @@ impl App {
             }
             Message::NotifySmtpField(field, value) => {
                 self.settings.notify.set_smtp(field, value);
+                Task::none()
+            }
+            Message::NotifyTelegramFindChat => {
+                let Some(row) = self
+                    .settings
+                    .notify_telegram
+                    .and_then(|index| self.settings.notify.telegram.get(index))
+                else {
+                    return Task::none();
+                };
+                let (base, token) = (row.api_base.clone(), row.bot_token.clone());
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            settings::find_telegram_chat(&base, &token)
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()))
+                    },
+                    Message::NotifyTelegramChatFound,
+                )
+            }
+            Message::NotifyTelegramChatFound(result) => {
+                match result {
+                    Ok(chat) => {
+                        if let Some(index) = self.settings.notify_telegram {
+                            if let Some(row) = self.settings.notify.telegram.get_mut(index) {
+                                row.chat_id = chat.clone();
+                            }
+                        }
+                        self.settings.message = format!("Chat id: {chat}");
+                    }
+                    Err(error) => self.settings.error = Some(error),
+                }
                 Task::none()
             }
             Message::NotifyDigest(choice) => {
@@ -5273,9 +5309,14 @@ impl App {
                         field(settings::TelegramField::ThreadId, "optional topic id"),
                     ]
                     .spacing(8),
-                    field(
+                    row![field(
                         settings::TelegramField::Events,
                         "finished, error (empty = all)"
+                    ),],
+                    action_button(
+                        i18n::t("Find chat id"),
+                        Message::NotifyTelegramFindChat,
+                        !settings.loading,
                     ),
                     row![
                         field(settings::TelegramField::Label, "only this label"),

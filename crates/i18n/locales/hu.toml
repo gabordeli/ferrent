@@ -171,6 +171,7 @@
 "Events (comma separated)" = "Események (vesszővel)"
 "TLS (starttls/implicit/none)" = "TLS (starttls/implicit/none)"
 "Delivery" = "Kézbesítés"
+"Find chat id" = "Chat azonosító keresése"
 "Immediately" = "Azonnal"
 "Every 5 minutes" = "5 percenként"
 "Every 15 minutes" = "15 percenként"

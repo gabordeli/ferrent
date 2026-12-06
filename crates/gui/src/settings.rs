@@ -1888,6 +1888,63 @@ pub fn digest_parts(choice: &str) -> (&'static str, i64) {
     }
 }
 
+/// Asks the bot for the first chat that messaged it.
+///
+/// The bot cannot start a conversation, so the user presses Start in Telegram
+/// first; `getUpdates` then carries the chat id.
+pub fn find_telegram_chat(api_base: &str, token: &str) -> Result<String, String> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err("the bot token is empty".to_owned());
+    }
+    let base = api_base.trim().trim_end_matches('/');
+    let base = if base.is_empty() {
+        "https://api.telegram.org"
+    } else {
+        base
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let response = agent
+        .get(format!("{base}/bot{token}/getUpdates"))
+        .call()
+        .map_err(|error| error.to_string())?;
+    let mut body = response.into_body();
+    let bytes = body
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_vec()
+        .map_err(|error| error.to_string())?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if !value
+        .get("ok")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(value
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("the bot API refused the request")
+            .to_owned());
+    }
+    let chat = value
+        .get("result")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|updates| {
+            updates.iter().find_map(|update| {
+                ["message", "edited_message", "channel_post"]
+                    .iter()
+                    .find_map(|key| update.get(*key)?.get("chat")?.get("id")?.as_i64())
+            })
+        });
+    chat.map(|id| id.to_string())
+        .ok_or_else(|| "no message yet — press Start in Telegram first".to_owned())
+}
+
 /// The `[notify]` table of the configuration document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotifyForm {
@@ -3450,6 +3507,11 @@ mod tests {
                 .expect("reparse")
                 .add_paused
         );
+    }
+
+    #[test]
+    fn the_chat_lookup_needs_a_token() {
+        assert!(find_telegram_chat("", "").is_err());
     }
 
     #[test]
