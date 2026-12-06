@@ -57,6 +57,9 @@ service Ferrent {
 
   // Renames one file inside a torrent (index from GetTorrentFiles).
   rpc RenameTorrentFile(RenameTorrentFileRequest) returns (RenameTorrentFileResponse);
+  // Renames the torrent in the listing. The payload and the file names on
+  // disk stay untouched: the name is a display label the daemon keeps.
+  rpc RenameTorrent(RenameTorrentRequest) returns (RenameTorrentResponse);
   // Returns the connected peers of one torrent.
   rpc GetTorrentPeers(GetTorrentPeersRequest) returns (GetTorrentPeersResponse);
   // Returns the trackers of one torrent.
@@ -944,6 +947,16 @@ message RenameTorrentFileRequest {
 
 message RenameTorrentFileResponse {
   repeated TorrentFile files = 1;
+}
+
+message RenameTorrentRequest {
+  uint64 id = 1;
+  // The new display name; non-empty after trimming.
+  string name = 2;
+}
+
+message RenameTorrentResponse {
+  Torrent torrent = 1;
 }
 
 // One connected peer.

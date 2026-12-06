@@ -198,6 +198,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    // Renames live beside the add-time name; loading them before the mirror is
+    // seeded keeps the listing right on the first frame after a restart.
+    let display_names = persist::load_display_names(&store).unwrap_or_else(|error| {
+        eprintln!("failed to load display names: {error}");
+        std::collections::BTreeMap::new()
+    });
     let store: Box<dyn StateStore> = Box::new(store);
     // The trace task follows the same engine stream as the mirror, so the
     // subscription must exist before the sender moves into the state.
@@ -231,6 +237,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     // torrent added with the paused flag reports "downloading" for a moment
     // before libtorrent applies it. Refresh once so a restored paused torrent
     // is shown as paused (and a pause RPC is not needed just to fix the table).
+    state.apply_display_names(display_names);
     if let Err(error) = state.refresh_mirror(restored_ids).await {
         eprintln!("failed to refresh the restored state: {error}");
     }

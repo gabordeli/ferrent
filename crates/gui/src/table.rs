@@ -20,7 +20,7 @@ pub const VISIBLE_ROWS: usize = 64;
 pub const MENU_WIDTH: f32 = 160.0;
 pub const MENU_ITEM_HEIGHT: f32 = 26.0;
 pub const MENU_PADDING: f32 = 4.0;
-pub const MENU_HEIGHT: f32 = MENU_PADDING * 2.0 + MENU_ITEM_HEIGHT * 8.0;
+pub const MENU_HEIGHT: f32 = MENU_PADDING * 2.0 + MENU_ITEM_HEIGHT * 9.0;
 
 fn bg_header() -> Color {
     crate::theme::bg_secondary()
@@ -423,6 +423,7 @@ pub enum MenuAction {
     Label,
     Recheck,
     Rename,
+    RenameTorrent,
     ToggleSequential,
     ToggleSuperSeeding,
     Remove,
@@ -459,9 +460,10 @@ pub fn menu_action_at(menu: &ContextMenu, point: Point) -> Option<MenuAction> {
         2 => Some(MenuAction::Label),
         3 => Some(MenuAction::Recheck),
         4 => Some(MenuAction::Rename),
-        5 => Some(MenuAction::ToggleSequential),
-        6 => Some(MenuAction::ToggleSuperSeeding),
-        7 => Some(MenuAction::Remove),
+        5 => Some(MenuAction::RenameTorrent),
+        6 => Some(MenuAction::ToggleSequential),
+        7 => Some(MenuAction::ToggleSuperSeeding),
+        8 => Some(MenuAction::Remove),
         _ => None,
     }
 }
@@ -888,6 +890,11 @@ pub fn menu_items(menu: &ContextMenu) -> Vec<(char, String, MenuAction)> {
             MenuAction::Rename,
         ),
         (
+            glyph::EDIT,
+            crate::i18n::t("Rename torrent…").to_owned(),
+            MenuAction::RenameTorrent,
+        ),
+        (
             glyph::LIST_OL,
             sequential.to_owned(),
             MenuAction::ToggleSequential,
@@ -1302,14 +1309,18 @@ mod tests {
         );
         assert_eq!(
             menu_action_at(&menu, Point::new(110.0, 238.0)),
-            Some(MenuAction::ToggleSequential)
+            Some(MenuAction::RenameTorrent)
         );
         assert_eq!(
             menu_action_at(&menu, Point::new(110.0, 264.0)),
-            Some(MenuAction::ToggleSuperSeeding)
+            Some(MenuAction::ToggleSequential)
         );
         assert_eq!(
             menu_action_at(&menu, Point::new(110.0, 290.0)),
+            Some(MenuAction::ToggleSuperSeeding)
+        );
+        assert_eq!(
+            menu_action_at(&menu, Point::new(110.0, 316.0)),
             Some(MenuAction::Remove)
         );
         assert_eq!(menu_action_at(&menu, Point::new(10.0, 10.0)), None);
@@ -1329,7 +1340,7 @@ mod tests {
                 super_seeding: false,
             };
             let items = menu_items(&menu);
-            assert_eq!(items.len(), 8);
+            assert_eq!(items.len(), 9);
             assert_eq!(items[0].2, MenuAction::Open);
             assert_eq!(
                 items[1].2,

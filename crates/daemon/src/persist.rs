@@ -16,6 +16,8 @@ const METAINFO: &str = "metainfo";
 const FAST_RESUME: &str = "fastresume";
 const PAUSED: &str = "paused";
 const LABEL: &str = "label";
+/// Only present after a rename; the add-time name stays in [`NAME`].
+const DISPLAY_NAME: &str = "display_name";
 /// Unreadable records are moved here instead of being deleted.
 const QUARANTINE_PREFIX: &str = "quarantine:";
 /// Single record holding the download queue order (ids, little endian u64).
@@ -199,13 +201,64 @@ pub fn save_torrent_path(
 
 /// Deletes all stored keys for one torrent.
 pub fn remove_torrent(store: &mut dyn StateStore, id: TorrentId) -> Result<(), StoreError> {
-    let ops = [NAME, SAVE_PATH, METAINFO, FAST_RESUME, PAUSED, LABEL]
-        .into_iter()
-        .map(|field| StoreOp::Delete {
-            key: key(id, field),
-        })
-        .collect();
+    let ops = [
+        NAME,
+        SAVE_PATH,
+        METAINFO,
+        FAST_RESUME,
+        PAUSED,
+        LABEL,
+        DISPLAY_NAME,
+    ]
+    .into_iter()
+    .map(|field| StoreOp::Delete {
+        key: key(id, field),
+    })
+    .collect();
     store.batch(ops)
+}
+
+/// Saves (or clears) the display name a rename set.
+pub fn save_display_name(
+    store: &mut dyn StateStore,
+    id: TorrentId,
+    name: Option<&str>,
+) -> Result<(), StoreError> {
+    let op = match name {
+        Some(name) => StoreOp::Put {
+            key: key(id, DISPLAY_NAME),
+            value: name.as_bytes().to_vec(),
+        },
+        None => StoreOp::Delete {
+            key: key(id, DISPLAY_NAME),
+        },
+    };
+    store.batch(vec![op])
+}
+
+/// Loads the display names of the torrents that were renamed.
+pub fn load_display_names(
+    store: &dyn StateStore,
+) -> Result<BTreeMap<TorrentId, String>, StoreError> {
+    let mut out = BTreeMap::new();
+    for (key, value) in store.list(PREFIX)? {
+        let Some(rest) = key.strip_prefix(PREFIX) else {
+            continue;
+        };
+        let Some((id, field)) = rest.split_once(':') else {
+            continue;
+        };
+        if field != DISPLAY_NAME {
+            continue;
+        }
+        let Ok(id) = id.parse::<TorrentId>() else {
+            continue;
+        };
+        if let Ok(name) = String::from_utf8(value) {
+            out.insert(id, name);
+        }
+    }
+    Ok(out)
 }
 
 /// Loads every complete torrent record, ordered by id.
@@ -546,6 +599,29 @@ mod tests {
         );
         assert_eq!(load_torrents(&store).expect("second load").len(), 2);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn display_name_round_trips_and_goes_with_the_torrent() {
+        let mut store = MemoryStore::new();
+        save_torrent(&mut store, &record(3, "original")).expect("save");
+        save_display_name(&mut store, 3, Some("renamed")).expect("save name");
+        assert_eq!(
+            load_display_names(&store)
+                .expect("load names")
+                .get(&3)
+                .map(String::as_str),
+            Some("renamed")
+        );
+        // The add-time name stays untouched; a restore reads it, the mirror
+        // then applies the override.
+        assert_eq!(
+            load_torrents(&store).expect("load torrents")[0].name,
+            "original"
+        );
+
+        remove_torrent(&mut store, 3).expect("remove");
+        assert!(load_display_names(&store).expect("load after").is_empty());
     }
 
     #[test]

@@ -626,6 +626,16 @@ export function setWebSeeds(
   });
 }
 
+export function renameTorrent(
+  id: string,
+  name: string,
+): Promise<{ id: string; name: string }> {
+  return request(`/api/torrents/${encodeURIComponent(id)}/rename`, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
+
 export function renameFile(
   id: string,
   index: number,

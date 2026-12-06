@@ -18,11 +18,11 @@ use ferrent_protocol::v1::{
     ListAuditRequest, ListEventsRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest,
     MoveTorrentRequest, PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection,
     RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
-    RemoveTrackerRequest, RenameTorrentFileRequest, ResumeTorrentRequest, RotateUserTokenRequest,
-    RssRule, ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest,
-    SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
-    SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
-    SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
+    RemoveTrackerRequest, RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest,
+    RotateUserTokenRequest, RssRule, ScanAutoAddRequest, SendTestNotificationRequest,
+    SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
+    SetTorrentLabelRequest, SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest,
+    SetWebSeedsRequest, SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -208,6 +208,13 @@ enum Command {
         /// Zero-based file index (see `files`).
         index: u32,
         /// New base name; must not contain '/'.
+        name: String,
+    },
+    /// Rename a torrent in the listing; the files on disk are untouched.
+    Rename {
+        /// Torrent id.
+        id: u64,
+        /// New display name.
         name: String,
     },
     /// List the trackers of one torrent.
@@ -1302,6 +1309,20 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             client.recheck_torrent(RecheckTorrentRequest { id }).await?;
             if !json {
                 println!("recheck requested for torrent {id}");
+            }
+        }
+        Command::Rename { id, name } => {
+            let response = client
+                .rename_torrent(RenameTorrentRequest { id, name })
+                .await?
+                .into_inner();
+            let torrent = response.torrent.ok_or_else(|| {
+                CliError::Status(tonic::Status::not_found(format!("torrent {id} not found")))
+            })?;
+            if json {
+                output::print_json(&output::torrent_json(&torrent));
+            } else {
+                output::print_torrent(&torrent);
             }
         }
         Command::RenameFile { id, index, name } => {

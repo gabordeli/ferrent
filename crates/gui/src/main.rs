@@ -169,6 +169,9 @@ enum Message {
     RenameFilePicked(usize),
     RenameValueChanged(String),
     RenameConfirmed,
+    RenameTorrentValueChanged(String),
+    RenameTorrentConfirmed,
+    RenameTorrentFinished(Result<String, String>),
     RenameFinished(Result<Vec<TorrentFile>, String>),
     RecheckFinished(Result<(), String>),
     FlagFinished(Result<(), String>),
@@ -457,6 +460,7 @@ enum Modal {
     Remove,
     SetLabel,
     Rename,
+    RenameTorrent,
     RssRules,
 }
 
@@ -469,6 +473,7 @@ impl Modal {
             Self::Remove => i18n::t("Remove torrents"),
             Self::SetLabel => i18n::t("Set label"),
             Self::Rename => i18n::t("Rename file"),
+            Self::RenameTorrent => i18n::t("Rename torrent"),
             Self::RssRules => i18n::t("RSS rules"),
         }
     }
@@ -481,6 +486,7 @@ impl Modal {
             Self::Remove => (480.0, 260.0),
             Self::SetLabel => (420.0, 420.0),
             Self::Rename => (560.0, 480.0),
+            Self::RenameTorrent => (460.0, 190.0),
             Self::RssRules => (760.0, 560.0),
         }
     }
@@ -564,6 +570,10 @@ struct App {
     rename_value: String,
     rename_error: Option<String>,
     rename_in_flight: bool,
+    rename_torrent_for: Option<u64>,
+    rename_torrent_value: String,
+    rename_torrent_error: Option<String>,
+    rename_torrent_in_flight: bool,
     tracker_draft: String,
     webseed_draft: String,
     web_seeds: Vec<String>,
@@ -684,6 +694,10 @@ impl Default for App {
             rename_value: String::new(),
             rename_error: None,
             rename_in_flight: false,
+            rename_torrent_for: None,
+            rename_torrent_value: String::new(),
+            rename_torrent_error: None,
+            rename_torrent_in_flight: false,
             tracker_draft: String::new(),
             webseed_draft: String::new(),
             web_seeds: Vec::new(),
@@ -860,6 +874,51 @@ impl App {
             }
             Message::RenameValueChanged(value) => {
                 self.rename_value = value;
+                Task::none()
+            }
+            Message::RenameTorrentValueChanged(value) => {
+                self.rename_torrent_value = value;
+                Task::none()
+            }
+            Message::RenameTorrentConfirmed => {
+                if self.rename_torrent_in_flight {
+                    return Task::none();
+                }
+                let Some(id) = self.rename_torrent_for else {
+                    return Task::none();
+                };
+                let name = self.rename_torrent_value.trim().to_owned();
+                if name.is_empty() || name.chars().count() > 512 {
+                    self.rename_torrent_error = Some(
+                        i18n::t("The name must be non-empty and at most 512 characters.")
+                            .to_owned(),
+                    );
+                    return Task::none();
+                }
+                let Some(client) = self.client.clone() else {
+                    return Task::none();
+                };
+                self.rename_torrent_in_flight = true;
+                self.rename_torrent_error = None;
+                Task::perform(
+                    async move { connection::rename_torrent(&client, id, &name).await },
+                    Message::RenameTorrentFinished,
+                )
+            }
+            Message::RenameTorrentFinished(result) => {
+                self.rename_torrent_in_flight = false;
+                match result {
+                    Ok(name) => {
+                        if let Some(torrent) = self
+                            .rename_torrent_for
+                            .and_then(|id| self.selected_torrents.get_mut(&id))
+                        {
+                            torrent.name = name;
+                        }
+                        self.modal = None;
+                    }
+                    Err(error) => self.rename_torrent_error = Some(error),
+                }
                 Task::none()
             }
             Message::RenameConfirmed => {
@@ -2601,6 +2660,10 @@ impl App {
             MenuAction::Label => self.open_set_label(),
             MenuAction::Recheck => self.recheck_selected(),
             MenuAction::Rename => self.open_rename(),
+            MenuAction::RenameTorrent => {
+                self.open_rename_torrent(menu.row);
+                Task::none()
+            }
             MenuAction::ToggleSequential => {
                 self.toggle_flag(menu.row, Flag::Sequential, !menu.sequential)
             }
@@ -3245,6 +3308,19 @@ impl App {
         )
     }
 
+    fn open_rename_torrent(&mut self, id: u64) {
+        let current = self
+            .selected_torrents
+            .get(&id)
+            .map(|torrent| torrent.name.clone())
+            .unwrap_or_default();
+        self.rename_torrent_for = Some(id);
+        self.rename_torrent_value = current;
+        self.rename_torrent_error = None;
+        self.rename_torrent_in_flight = false;
+        self.open_modal(Modal::RenameTorrent);
+    }
+
     fn pick_rename_file(&mut self, index: usize) {
         let Some(name) = self
             .rename_files
@@ -3582,6 +3658,7 @@ impl App {
             Modal::Remove => (self.remove_view(), modal.size()),
             Modal::SetLabel => (self.set_label_view(), modal.size()),
             Modal::Rename => (self.rename_view(), modal.size()),
+            Modal::RenameTorrent => (self.rename_torrent_view(), modal.size()),
             Modal::RssRules => (self.rss_rules_view(), modal.size()),
         };
         let overlay = self.modal_overlay(panel, size);
@@ -6968,6 +7045,41 @@ impl App {
         ]
         .spacing(8);
         modal_panel(Modal::Rename, body.into())
+    }
+
+    fn rename_torrent_view(&self) -> Element<'_, Message> {
+        let dim = theme::text_secondary();
+        let error: Element<Message> = match &self.rename_torrent_error {
+            Some(error) => text(error.clone()).size(10).color(theme::error()).into(),
+            None => text("").size(10).into(),
+        };
+        let body = column![
+            text(i18n::t(
+                "Renames the listing only: the payload and the file names stay as they are.",
+            ))
+            .size(11)
+            .color(dim),
+            text(i18n::t("New name"))
+                .size(11)
+                .color(theme::text_muted()),
+            text_input("New name", &self.rename_torrent_value)
+                .on_input(Message::RenameTorrentValueChanged)
+                .width(Length::Fill),
+            error,
+            row![
+                horizontal_space(),
+                action_button(i18n::t("Cancel"), Message::CloseModal, true),
+                action_button(
+                    i18n::t("Rename"),
+                    Message::RenameTorrentConfirmed,
+                    !self.rename_torrent_in_flight,
+                ),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(8);
+        modal_panel(Modal::RenameTorrent, body.into())
     }
 
     fn add_torrent_view(&self) -> Element<'_, Message> {

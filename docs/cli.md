@@ -301,6 +301,16 @@ recheck requested for torrent 7
 
 A meglévő adatot a hash-ekkel ellenőrzi.
 
+### `ferrent-cli rename <id> <name>`
+
+```text
+$ ferrent-cli rename 7 Ubuntu 24.04
+```
+
+A torrent neve a listában (GUI, web, CLI). A lemezen semmi nem változik: a
+fájlnevek és a mappaszerkezet érintetlen, a név a daemonban él, és a
+`display_name` kulccsal a restartot is túléli.
+
 ### `ferrent-cli rename-file <id> <index> <name>`
 
 ```text

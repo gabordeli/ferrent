@@ -44,6 +44,7 @@ import {
   removeTorrent,
   removeTracker,
   renameFile,
+  renameTorrent,
   resumeSession,
   resumeTorrent,
   setFilePriorities,
@@ -628,6 +629,14 @@ describe("daemon detail endpoints", () => {
     expect(result.options.sequential_download).toBe(true);
     expect(result.options.super_seeding).toBe(true);
     expect(calls[0].url).toBe("/api/torrents/7");
+  });
+
+  it("renames the torrent in the listing", async () => {
+    mockFetch({ id: 7, name: "Renamed" });
+    await renameTorrent("7", "Renamed");
+    expect(calls[0].url).toBe("/api/torrents/7/rename");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ name: "Renamed" });
   });
 
   it("renames a file and edits the daemon config", async () => {

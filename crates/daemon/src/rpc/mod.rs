@@ -37,17 +37,18 @@ use ferrent_protocol::v1::{
     RecheckTorrentRequest, RecheckTorrentResponse, RefreshBlocklistRequest,
     RefreshBlocklistResponse, RelocateTorrentRequest, RelocateTorrentResponse,
     RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest, RemoveTrackerResponse,
-    Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, ResumeTorrentRequest,
-    ResumeTorrentResponse, RevokeSessionRequest, RevokeSessionResponse, RotateUserTokenRequest,
-    RotateUserTokenResponse, RssPreviewItem, ScanAutoAddRequest, ScanAutoAddResponse,
-    SendTestNotificationRequest, SendTestNotificationResponse, SetConfigRequest, SetConfigResponse,
-    SetFilePrioritiesRequest, SetFilePrioritiesResponse, SetSequentialRequest,
-    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
-    SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse,
-    SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse,
-    SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest,
-    TestListenPortResponse, Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState,
-    TorrentTracker, UpdateLabelRequest, UserInfo, WatchRequest, WatchResponse,
+    Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, RenameTorrentRequest,
+    RenameTorrentResponse, ResumeTorrentRequest, ResumeTorrentResponse, RevokeSessionRequest,
+    RevokeSessionResponse, RotateUserTokenRequest, RotateUserTokenResponse, RssPreviewItem,
+    ScanAutoAddRequest, ScanAutoAddResponse, SendTestNotificationRequest,
+    SendTestNotificationResponse, SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest,
+    SetFilePrioritiesResponse, SetSequentialRequest, SetSequentialResponse, SetSuperSeedingRequest,
+    SetSuperSeedingResponse, SetTorrentLabelRequest, SetTorrentLabelResponse,
+    SetTorrentLimitsRequest, SetTorrentLimitsResponse, SetUserPasswordRequest,
+    SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse, SetWebSeedsRequest,
+    SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest, TestListenPortResponse,
+    Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState, TorrentTracker,
+    UpdateLabelRequest, UserInfo, WatchRequest, WatchResponse,
 };
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -168,6 +169,14 @@ impl AppState {
     /// Installs the configured users; the token file's token stays the admin.
     pub fn set_users(&self, users: Vec<crate::auth::User>) {
         self.auth.replace_users(users);
+    }
+
+    /// Applies the renamed display names loaded from the store, before the
+    /// mirror is seeded from the engine.
+    pub fn apply_display_names(&self, names: BTreeMap<TorrentId, String>) {
+        for (id, name) in names {
+            self.mirror.set_name(id, &name);
+        }
     }
 
     /// Remembers a magnet add until its metainfo reaches the store.
@@ -1395,6 +1404,52 @@ impl Ferrent for FerrentService {
         Ok(Response::new(GetHookStatusResponse {
             pending: u32::try_from(pending).unwrap_or(u32::MAX),
             runs,
+        }))
+    }
+
+    async fn rename_torrent(
+        &self,
+        request: Request<RenameTorrentRequest>,
+    ) -> Result<Response<RenameTorrentResponse>, Status> {
+        let actor = self.state.auth.check_write(request.metadata())?;
+        let request = request.into_inner();
+        let name = request.name.trim().to_owned();
+        if name.is_empty() || name.chars().count() > 512 || name.chars().any(char::is_control) {
+            return Err(Status::invalid_argument(
+                "the new name must be non-empty, at most 512 characters and free of control characters",
+            ));
+        }
+        let id = request.id;
+        if !self.state.mirror.set_name(id, &name) {
+            return Err(Status::not_found(format!("torrent {id} not found")));
+        }
+        let stored = name.clone();
+        self.persist(move |store| persist::save_display_name(store, id, Some(&stored)))
+            .await?;
+        self.state.audit(&actor, "rename", format!("{id}: {name}"));
+        let status = self
+            .state
+            .mirror
+            .get(id)
+            .ok_or_else(|| Status::not_found(format!("torrent {id} not found")))?;
+        let mut torrent = to_proto_torrent(status);
+        torrent.pause_reasons = self
+            .state
+            .control
+            .lock()
+            .expect("pause control mutex poisoned")
+            .reasons(id)
+            .bits();
+        torrent.label = self
+            .state
+            .labels
+            .lock()
+            .expect("label state poisoned")
+            .label(id)
+            .unwrap_or_default()
+            .to_owned();
+        Ok(Response::new(RenameTorrentResponse {
+            torrent: Some(torrent),
         }))
     }
 

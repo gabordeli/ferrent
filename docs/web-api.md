@@ -53,6 +53,7 @@ a daemon tokent. TLS-t a reverse proxy ad; a gateway loopbacken figyel.
 | POST | `/api/torrents/{id}/sequential` | `{"on":true}` → `{"id","sequential"}` |
 | POST | `/api/torrents/{id}/super-seeding` | `{"on":true}` → `{"id","super_seeding"}` |
 | POST | `/api/torrents/{id}/rename-file` | `{"index":0,"name":"new.mkv"}` → `{"id","files":[…]}` |
+| POST | `/api/torrents/{id}/rename` | `{"name":"Új név"}` → `{"id","name"}`; csak a lista neve változik, a lemez nem |
 | POST | `/api/torrents` | hozzáadás; `201 {"id"}`; duplicate → `409 {"id","duplicate":true}` |
 | POST | `/api/torrents/{id}/pause` | `200 {"id","paused":true}` |
 | POST | `/api/torrents/{id}/resume` | `200 {"id","paused":false}` |

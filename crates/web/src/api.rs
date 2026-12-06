@@ -20,9 +20,9 @@ use ferrent_protocol::v1::{
     GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, Label, ListLabelsRequest,
     ListTorrentsRequest, MoveTorrentRequest, PauseTorrentRequest, QueueDirection,
     RecheckTorrentRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
-    RenameTorrentFileRequest, ResumeTorrentRequest, SetConfigRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest, SetWebSeedsRequest,
-    SortField, Torrent, TorrentState,
+    RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest, SetConfigRequest,
+    SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
+    SetWebSeedsRequest, SortField, Torrent, TorrentState,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1008,6 +1008,35 @@ pub async fn rename_file(
         })
         .collect();
     Ok(Json(json!({ "id": id, "files": files })).into_response())
+}
+
+/// Body of a torrent rename; the payload on disk is untouched.
+#[derive(Debug, Deserialize)]
+pub struct RenameTorrentBody {
+    pub name: String,
+}
+
+/// `POST /api/torrents/{id}/rename`
+pub async fn rename_torrent(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    Path(id): Path<u64>,
+    Json(body): Json<RenameTorrentBody>,
+) -> Result<Response, ApiError> {
+    writable(&state, &session)?;
+    let mut client = client(&state, &session)?;
+    let torrent = client
+        .rename_torrent(RenameTorrentRequest {
+            id,
+            name: body.name,
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner()
+        .torrent;
+    let torrent =
+        torrent.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "torrent not found"))?;
+    Ok(Json(json!({ "id": id, "name": torrent.name })).into_response())
 }
 
 /// `GET /api/config`

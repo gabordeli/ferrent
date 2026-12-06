@@ -37,6 +37,10 @@ const emit = defineEmits<{
 }>();
 
 const detail = ref<TorrentDetail | null>(null);
+const renaming = ref(false);
+const renameValue = ref("");
+const renameError = ref("");
+const renameBusy = ref(false);
 const files = ref<TorrentFile[]>([]);
 const filesTotal = ref(0);
 const filesLoading = ref(false);
@@ -157,6 +161,28 @@ const labelOptions = computed(() => {
   }
   return options;
 });
+
+async function submitRename(): Promise<void> {
+  const id = props.torrentId;
+  const name = renameValue.value.trim();
+  if (!name || name.length > 512) {
+    renameError.value = t("detail.renameInvalid");
+    return;
+  }
+  renameBusy.value = true;
+  renameError.value = "";
+  try {
+    const response = await api.renameTorrent(id, name);
+    if (detail.value) detail.value.name = response.name;
+    emit("updated", { id, fields: { name: response.name } });
+    emit("toast", t("detail.renameSaved"));
+    renaming.value = false;
+  } catch (error) {
+    renameError.value = messageOf(error);
+  } finally {
+    renameBusy.value = false;
+  }
+}
 
 function messageOf(value: unknown): string {
   return value instanceof Error ? value.message : t("toast.error");
@@ -603,7 +629,37 @@ onBeforeUnmount(() => {
             ←
           </button>
           <div class="detail-title">
-            <h2>{{ detail?.name ?? t("detail.loading") }}</h2>
+            <h2>
+              {{ detail?.name ?? t("detail.loading") }}
+              <button
+                v-if="detail"
+                class="icon-button"
+                :aria-label="t('detail.rename')"
+                :title="t('detail.rename')"
+                @click="
+                  renaming = true;
+                  renameValue = detail.name;
+                  renameError = '';
+                "
+              >
+                ✎
+              </button>
+            </h2>
+            <form v-if="renaming" class="rename-form" @submit.prevent="submitRename">
+              <input
+                v-model="renameValue"
+                :maxlength="512"
+                :aria-label="t('detail.rename')"
+                :placeholder="t('detail.rename')"
+              />
+              <button type="submit" :disabled="renameBusy">
+                {{ t("detail.renameSave") }}
+              </button>
+              <button type="button" @click="renaming = false">
+                {{ t("detail.renameCancel") }}
+              </button>
+            </form>
+            <p v-if="renameError" class="form-error">{{ renameError }}</p>
             <p v-if="detail">
               <span class="state-pill" :class="stateClass(detail.state)">
                 {{ stateLabel(detail.state) }}

@@ -77,6 +77,9 @@ struct MirrorData {
     torrents: BTreeMap<TorrentId, Arc<TorrentStatus>>,
     /// Download queue order; the index is the torrent's queue position.
     order: Vec<TorrentId>,
+    /// Display names that differ from the engine's; a rename only touches the
+    /// listing and the store, never the payload or the files on disk.
+    names: BTreeMap<TorrentId, String>,
     dirty: BTreeSet<TorrentId>,
 }
 
@@ -110,6 +113,7 @@ impl StateMirror {
             data: Mutex::new(MirrorData {
                 torrents: BTreeMap::new(),
                 order: Vec::new(),
+                names: BTreeMap::new(),
                 dirty: BTreeSet::new(),
             }),
             snapshot_dirty: AtomicBool::new(false),
@@ -120,8 +124,11 @@ impl StateMirror {
     pub fn seed(&self, statuses: impl IntoIterator<Item = TorrentStatus>) {
         {
             let mut data = self.data.lock().expect("state mirror poisoned");
-            for status in statuses {
+            for mut status in statuses {
                 let id = status.id;
+                if let Some(name) = data.names.get(&id) {
+                    status.name = name.clone();
+                }
                 data.dirty.insert(id);
                 data.torrents.insert(id, Arc::new(status));
                 if !data.order.contains(&id) {
@@ -163,6 +170,28 @@ impl StateMirror {
         true
     }
 
+    /// Renames a torrent in the listing and remembers it for later deltas.
+    ///
+    /// Returns `false` when the mirror has never seen the torrent; the name is
+    /// kept either way so a restore picks it up.
+    pub fn set_name(&self, id: TorrentId, name: &str) -> bool {
+        let found = {
+            let mut data = self.data.lock().expect("state mirror poisoned");
+            data.names.insert(id, name.to_owned());
+            match data.torrents.get_mut(&id) {
+                Some(status) => {
+                    Arc::make_mut(status).name = name.to_owned();
+                    data.dirty.insert(id);
+                    true
+                }
+                None => false,
+            }
+        };
+        self.snapshot_dirty.store(true, Ordering::Release);
+        self.publish();
+        found
+    }
+
     /// Applies one engine delta. The snapshot becomes visible on `publish`.
     pub fn apply(&self, event: EngineEvent) {
         {
@@ -179,6 +208,9 @@ impl StateMirror {
                         }
                     };
                     status.queue_position = position as i32;
+                    if let Some(name) = data.names.get(&id) {
+                        status.name = name.clone();
+                    }
                     data.dirty.insert(id);
                     data.torrents.insert(id, Arc::new(status));
                 }
@@ -227,6 +259,7 @@ impl StateMirror {
                     }
                 }
                 EngineEvent::Removed { id } => {
+                    data.names.remove(&id);
                     data.torrents.remove(&id);
                     if let Some(index) = data.order.iter().position(|queued| *queued == id) {
                         data.order.remove(index);
@@ -452,6 +485,19 @@ mod tests {
             sequential: false,
             super_seeding: false,
         }
+    }
+
+    #[test]
+    fn a_rename_sticks_across_later_deltas() {
+        let mirror = StateMirror::new();
+        mirror.apply(EngineEvent::Added(status(7, "original")));
+        assert!(mirror.set_name(7, "renamed"));
+        assert_eq!(mirror.get(7).expect("present").name, "renamed");
+        // The engine keeps reporting the info-dict name; the mirror has to keep
+        // the rename on every later delta.
+        mirror.apply(EngineEvent::Added(status(7, "original")));
+        assert_eq!(mirror.get(7).expect("present").name, "renamed");
+        assert!(!mirror.set_name(99, "missing"));
     }
 
     fn seed_4000(mirror: &StateMirror) {

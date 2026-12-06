@@ -14,7 +14,7 @@ use ferrent_protocol::v1::{
     GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, ImportStateResponse,
     ImportTorrentEntry, Label, LabelEntry, ListAuditRequest, ListEventsRequest, ListLabelsRequest,
     ListTorrentsRequest, ListUsersRequest, PreviewRssFeedRequest, RecheckTorrentRequest,
-    RefreshBlocklistRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
+    RefreshBlocklistRequest, RemoveTrackerRequest, RenameTorrentFileRequest, RenameTorrentRequest,
     RotateUserTokenRequest, RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest,
     SetConfigRequest, SetFilePrioritiesRequest, SetSequentialRequest, SetSuperSeedingRequest,
     SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
@@ -280,6 +280,23 @@ pub async fn rename_torrent_file(
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
         .into_inner();
     Ok(response.files)
+}
+
+/// Renames the torrent in the listing; returns the new name.
+pub async fn rename_torrent(client: &AuthClient, id: u64, name: &str) -> Result<String, String> {
+    let mut client = client.clone();
+    let response = client
+        .rename_torrent(RenameTorrentRequest {
+            id,
+            name: name.to_owned(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok(response
+        .torrent
+        .map(|torrent| torrent.name)
+        .unwrap_or_default())
 }
 
 /// Downloads the torrent's pieces in order (or back to rarest-first).

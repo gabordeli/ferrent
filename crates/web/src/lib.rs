@@ -156,6 +156,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(api::set_super_seeding),
         )
         .route("/api/torrents/{id}/rename-file", post(api::rename_file))
+        .route("/api/torrents/{id}/rename", post(api::rename_torrent))
         .route("/api/config", get(api::config).put(api::set_config))
         .route("/api/torrents/{id}/pause", post(api::pause))
         .route("/api/torrents/{id}/resume", post(api::resume))
