@@ -53,10 +53,19 @@ replaces = "ferrentd (<= 0.1.2-1)"
 breaks = "ferrentd (<= 0.1.2-1)"
 provides = "ferrentd"
 maintainer-scripts = "../../packaging/debian"
-conf-files = ["/etc/ferrent/config.toml"]
+conf-files = ["/etc/ferrent/config.toml", "/etc/ferrent/web.toml"]
 assets = [
     ["target/release/ferrentd", "usr/bin/", "755"],
     ["target/release/ferrent-cli", "usr/bin/", "755"],
+    ["target/release/ferrent-web", "usr/bin/", "755"],
+    ["spa-dist/index.html", "usr/share/ferrent-web/", "644"],
+    ["spa-dist/*.svg", "usr/share/ferrent-web/", "644"],
+    ["spa-dist/*.js", "usr/share/ferrent-web/", "644"],
+    ["spa-dist/*.webmanifest", "usr/share/ferrent-web/", "644"],
+    ["spa-dist/assets/*", "usr/share/ferrent-web/assets/", "644"],
+    ["spa-dist/icons/*", "usr/share/ferrent-web/icons/", "644"],
+    ["../../packaging/debian/ferrent-web.service", "lib/systemd/system/", "644"],
+    ["../../packaging/debian/web.toml", "etc/ferrent/", "640"],
     ["../../packaging/debian/ferrentd.service", "lib/systemd/system/", "644"],
     ["../../packaging/debian/config.toml", "etc/ferrent/", "640"],
     ["../../packaging/debian/ferrentd.1", "usr/share/man/man1/", "644"],

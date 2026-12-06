@@ -88,6 +88,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cat > "$work/Dockerfile" <<EOF
+# Debian's own Node is older than the Vite the SPA needs, so the bundle is
+# built in a separate stage and copied into the packaging stage.
+FROM node:22-bookworm-slim AS spa
+WORKDIR /webui
+COPY webui/package.json webui/package-lock.json /webui/
+RUN npm ci
+COPY webui /webui
+RUN npm run build
+
 FROM $base
 ARG DEB_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
@@ -126,11 +135,13 @@ RUN tc=\$(ls /root/.rustup/toolchains | head -1) \\
 ENV RUSTUP_TOOLCHAIN=build
 
 COPY . /src
+COPY --from=spa /webui/dist /src/crates/daemon/spa-dist
 WORKDIR /src
 ENV PKG_CONFIG_PATH=$pkg_config_path FERRENT_LIBTORRENT_STATIC=1
 $link_env
 RUN cargo build --release -p ferrent-daemon --features libtorrent $cargo_target \\
- && cargo build --release -p ferrent-cli $cargo_target$gui_build \\
+ && cargo build --release -p ferrent-cli $cargo_target \\
+ && cargo build --release -p ferrent-web $cargo_target$gui_build \\
  && cargo deb -p ferrent-daemon --features libtorrent --no-build --no-strip \\
       $cargo_target --deb-version "\$DEB_VERSION" --output /out$gui_run \\
  && rm -rf target/release/deps target/release/build target/release/incremental \\

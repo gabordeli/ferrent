@@ -27,9 +27,23 @@ if [ ! -s /etc/ferrent/token ]; then
     chmod 0640 /etc/ferrent/token
 fi
 
+# The web gateway talks to the daemon with the same token; the shipped config
+# carries a placeholder so the package works without a manual edit.
+if [ -f /etc/ferrent/web.toml ] && [ -s /etc/ferrent/token ]; then
+    chown root:ferrent /etc/ferrent/web.toml
+    chmod 0640 /etc/ferrent/web.toml
+    if grep -q 'replace-with-the-daemon-token' /etc/ferrent/web.toml; then
+        token=$(cat /etc/ferrent/token)
+        sed -i "s|replace-with-the-daemon-token|$token|" /etc/ferrent/web.toml
+    fi
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     deb-systemd-helper enable ferrentd.service >/dev/null 2>&1 || true
+    deb-systemd-helper enable ferrent-web.service >/dev/null 2>&1 || true
+    # The gateway is opt-in: the token and the password live in its config.
+    systemctl try-restart ferrent-web.service >/dev/null 2>&1 || true
 fi
 
 exit 0

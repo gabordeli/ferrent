@@ -47,3 +47,7 @@ dist/
 /.coverage
 /ci/coverage.xml
 __pycache__/
+
+
+# the SPA bundle copied in by packaging/debian/build.sh (generated)
+crates/daemon/spa-dist/

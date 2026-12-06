@@ -17,8 +17,9 @@ login_per_minute = 5
 [tls]
 cert = "/var/lib/ferrent/web-cert.pem"
 key = "/var/lib/ferrent/web-key.pem"
-# The host name and the LAN address the phone will open.
-names = ["ferrent.local", "192.168.2.65"]
+# Add the host name and the LAN address the browser will open; the gateway
+# adds the addresses it can derive itself.
+names = ["ferrent.local", "localhost"]
 
 [daemon]
 # The daemon keeps listening on loopback; only the gateway faces the LAN.
@@ -28,8 +29,9 @@ token = "replace-with-the-daemon-token"
 
 [push]
 # Web Push: the VAPID key is generated on first start (0600), the subscription
-# store too. Set a real contact in `subject` (mailto: or https:).
-enabled = true
+# store too. Set a real contact in `subject` (mailto: or https:) before turning
+# it on.
+enabled = false
 subject = "mailto:admin@example.com"
 private_key = "/var/lib/ferrent/vapid-private.pem"
 subscriptions = "/var/lib/ferrent/push-subscriptions.json"

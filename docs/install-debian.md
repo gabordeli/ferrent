@@ -90,18 +90,21 @@ mellette — a függőség csak a kényelmes egygépes telepítés miatt van.
 
 ## Web gateway (opcionális)
 
-A `ferrent-web` a böngészős felület és a REST/SSE végpontok; **a csomag egyelőre
-nem szállítja**, a binárist a forrásból kell tenni (a fejlesztői telepítés a
-`/usr/local` alatt tartja). Két tennivaló van a kivitelezésnél:
+A `ferrent-web` a böngészős felület és a REST/SSE végpontok; a csomag szállítja
+(`/usr/bin/ferrent-web`, a SPA a `/usr/share/ferrent-web` alatt, a unit és a
+`/etc/ferrent/web.toml` is). Két beállítás kell, utána indul:
 
-1. `/etc/ferrent-web/web.toml` (`0640 root:ferrent`): `listen`, a jelszó,
-   `spa_dir`, `[tls]` (a cert/key **első indításkor generálódik**), `[daemon]`
-   (`url`, `ca`, `token`).
-2. A mappa legyen a `ferrent` csoporté, `0770`: a szolgáltatás ide írja a saját
-   tanúsítványpárját; enélkül `cannot write … tls-cert.pem: Permission denied`.
+1. a `web.toml`-ban a `password` (a postinst a daemon tokenjét már beírja);
+2. a `[tls] names` listába a böngésző címe; a cert/key **első indításkor
+   generálódik** a `/var/lib/ferrent` alá.
 
-A unit `ProtectSystem=strict` mellett csak `/etc/ferrent-web`-et kapja írásra; a
-böngésző a gateway HTTPS-én jön be (alapból 8443), a daemon portja nem publikus.
+```bash
+sudo systemctl enable --now ferrent-web
+```
+
+A böngésző a gateway HTTPS-én jön be (alapból 8443), a daemon portja nem
+publikus. A unit `ProtectSystem=strict` mellett csak a `/var/lib/ferrent`-et
+kapja írásra.
 
 ## Verzió rögzítése, visszalépés
 
