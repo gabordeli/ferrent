@@ -120,6 +120,10 @@ windows-cross:
       - target/windows/dist/*.zip
       - target/windows/dist/*setup.exe
     expire_in: 1 week
+  # Windows is parked: the recipe stays runnable by hand, but it no longer
+  # blocks a pipeline (and its rustup download kept timing out on the runner).
+  when: manual
+  allow_failure: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
@@ -179,6 +183,10 @@ sonarqube:
         sonarsource/sonar-scanner-cli:latest
         -Dsonar.projectVersion="$(bash packaging/debian/version.sh --cargo)"
         -Dsonar.externalIssuesReportPaths=sonar-issues.json
+  # The gate measures new-code coverage, and the Community build has no Rust
+  # analyzer or Rust coverage, so the clients always count as uncovered. Keep
+  # the analysis (the dashboard stays useful) but stop it from blocking.
+  allow_failure: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
