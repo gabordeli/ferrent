@@ -112,26 +112,27 @@ Ezek a weboldal „csak a Ferrentben” oszlopához kellenek:
 - **Windows port (előnézet)**: daemon + CLI cross-build, ZIP + NSIS; futásban
   még méretlen ([docs/platform-support.md](platform-support.md)).
 
-## 5. A tényleges hiányosságok, fontosság szerint (2026-11-25)
+## 5. A tényleges hiányosságok, fontosság szerint
 
 1. **Streaming** – HTTP stream a letöltés közben; a sequential már megvan,
-   ez a watch-while-downloading másik fele.
-2. **Extractor** – automatikus kicsomagolás befejezés után (Deluge plugin).
+   ez a watch-while-downloading másik fele (#89).
+2. **Extractor** – automatikus kicsomagolás befejezés után (#88).
 3. **Torrent-név átnevezése** – a fájlnév-átnevezés kész (M11-T4), a torrent
-   saját neve még nem szerkeszthető.
-4. **Port-teszt és random port + UPnP mapping státusz** – a config kapcsolói
-   megvannak, a futásidejű visszajelzés nem.
-5. **Darab-térkép nézet** – a fájlonkénti prioritás kész, a darab-szintű
-   nézet/prioritás nem; a web first/last jelölője még nem perzisztál.
-6. **Web UI parity** – nincs Import oldal és torrentenkénti queue-move; a
-   torrent options panel több jelölője (first/last, auto-managed, ratio,
-   connection) megjelenik, de nem perzisztál.
-7. **Prevent-suspend** – desktop-only, alacsony prioritás.
-8. **Kereső (több oldal)** – qB-szintű kényelem; plugin-architektúrát igényel.
-9. **Beépített auto-update** – APT repó és NSIS telepítő van, in-app updater
-   nincs.
-10. **SMTP e-mail értesítés** – webhook/Telegram/Web Push van; a Deluge
-    Notification plugin e-mailje v1-ben nem cél.
+   saját neve még nem szerkeszthető (#86).
+4. **Darabszintű első/utolsó darab prioritás** – a darabtérkép nézet kész
+   (#90), a first/last piece jelölő nem perzisztál (#99).
+5. **Web options panel** – a jelölők közül az első/utolsó darab még nem
+   perzisztál; az auto-managed, ratio és connection mezők sem (#99).
+6. **Prevent-suspend** – desktop-only, alacsony prioritás.
+7. **Kereső (több oldal)** – qB-szintű kényelem; plugin-architektúrát igényel
+   (#92).
+8. **SMTP e-mail értesítés** – webhook/Telegram/Web Push van; a Deluge
+   Notification plugin e-mailje v1-ben nem cél (#94).
+
+Kész lett 2026-11-25 óta: port-teszt és random port + UPnP mapping státusz
+(#87), darabtérkép (#90), web Import oldal és queue-move (#85), in-app
+updater (#93), magnet add a valódi motorral (#98), DHT/PEX/LSD kapcsolók
+(#100).
 
 ## 6. M10 – Feature parity (lezárva)
 

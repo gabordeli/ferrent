@@ -17,7 +17,7 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
   info-dictje a swarmtól jön, a store addig a URI-t tartja, majd a valódi
   blobot menti (restart a magnet nélkül, recheck nélkül áll vissza).
 - **API:** TLS gRPC, önaláírt cert + fingerprint pinning, Bearer token;
-  44 RPC (torrentek, fájlok, trackerek, web seedek, címkék, limitek,
+  56 RPC (torrentek, fájlok, trackerek, web seedek, címkék, limitek,
   config, import, státusz, watch stream).
 - **Konfiguráció:** TOML (`/etc/ferrent/config.toml`), revíziózott
   `GetConfig`/`SetConfig`; a környezeti változók felülírják
@@ -53,7 +53,8 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
 - **IP-blokklista:** eMule/PeerGuardian és CIDR források, path vagy
   http(s) URL, periodikus frissítés.
 - **qBittorrent Web API emuláció:** a `*arr` kliensek által használt
-  végpontok ([docs/web-api.md](web-api.md)).
+  végpontok ([docs/compat-arr.md](compat-arr.md), a Ferrent REST-je:
+  [docs/web-api.md](web-api.md)).
 - **Telemetria:** Sentry/Bugsink kliens, a várt hibák (leállt daemon,
   rossz token) nem generálnak issue-t ([docs/security.md](security.md)).
 
@@ -104,7 +105,7 @@ exit kódok, lokalizált súgó. Teljes referencia példákkal:
 
 ## Még hiányzik (2026-11-25)
 
-A részletes, kód-mért lista a [feature-mátrix 5. szakaszában](feature-matrix.md#5-a-tényleges-hiányosságok-fontosság-szerint-2026-11-25);
+A részletes, kód-mért lista a [feature-mátrix 5. szakaszában](feature-matrix.md#5-a-tényleges-hiányosságok-fontosság-szerint);
 a viselkedési korlátok a [limitations.md](limitations.md)-ben.
 
 **Deluge-paritás:**

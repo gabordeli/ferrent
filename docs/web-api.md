@@ -134,5 +134,8 @@ A gRPC kódok leképezése: `NotFound→404`, `InvalidArgument/OutOfRange→400`
 ## Korlátok
 
 - Bulk: max **1000** id, részleges eredménnyel.
-- A `metainfo` base64, a magnet URI változatlanul megy a daemonnak.
+- A `metainfo` base64, a magnet URI változatlanul megy a daemonnak; a
+  metainfo a swarmtól jön, a store utólag menti (restart magnet nélkül).
 - Nincs CORS: a SPA azonos originon él (a reverse proxy szolgálja ki).
+- A qBittorrent-emuláció **külön** végponton fut, nem a gateway alatt:
+  [docs/compat-arr.md](compat-arr.md).

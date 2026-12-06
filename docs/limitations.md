@@ -1,7 +1,7 @@
 # Ismert korlátok
 
-Ezek a korlátok az 1.1.0 állapotra érvényesek; a mérés és a nyitott
-hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.md).
+Ezek a korlátok az 1.1.1 állapotra érvényesek (újramérve 2026-12-06); a
+mérés és a nyitott hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.md).
 
 ## Funkcióhiány
 
@@ -11,17 +11,20 @@ hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.md).
   [docs/deluge-migration.md](deluge-migration.md),
   [docs/utorrent-migration.md](utorrent-migration.md)).
 - Nincs torrent-név-átnevezés (a fájlnév-átnevezés kész), és nincs
-  darabtérkép nézet (GUI/web/CLI).
-- Nincs random port; a port-teszt (Connection fül) és az UPnP/NAT-PMP
-  mapping státusz kész, a config `upnp`/`natpmp` kapcsolói élnek.
+  darabszintű első/utolsó darab priorizálás; a darabtérkép nézet viszont
+  kész (GUI/web/CLI).
 - Nincs SMTP e-mail értesítés (webhook, Telegram és Web Push van); v1-ben
   nem cél.
-- A web UI a desktop GUI funkcionalitásának egy részét fedi le
-  ([docs/web-api.md](web-api.md)): nincs Import oldal és torrentenkénti
-  queue-move; a torrent options panel több jelölője még nem perzisztál.
+- Nincs prevent-suspend (desktop-only, alacsony prioritás).
+- A web UI a desktop GUI funkcionalitásának nagy részét fedi le
+  ([docs/web-api.md](web-api.md)): az Import oldal és a torrentenkénti
+  queue-move is megvan; a torrent options panel néhány jelölője (első/utolsó
+  darab, auto-managed, ratio, connection) megjelenik, de nem perzisztál.
 - Az in-app frissítés **jelzés + opcionális telepítés**: AppImage-nél
   helyben cserél (sha256-tel), .deb-nél `pkexec`-kel futtat apt-ot; a
   Windows/NSIS előnézetnél csak a letöltési oldalt nyitja.
+- A qBittorrent-emuláció a *arr kliensekhez elég, de nem teljes qB API
+  ([docs/compat-arr.md](compat-arr.md)).
 
 ## Viselkedés
 
