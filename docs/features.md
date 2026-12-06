@@ -18,6 +18,10 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
   a `SendTestNotification` is küld. A jelszó AES-256-GCM-mel titkosítva áll a
   configban és az outboxban (`enc:…`), a kulcs a config mellett
   (`secret.key`, 0600); a GUI Settings → Notifications blokkban szerkeszthető.
+- **Kézbesítési mód csatornánként:** `immediate` vagy `digest` 5/15/30/60
+  perces összesítővel (`mode` + `digest_every_secs` a Telegram- és az SMTP-
+  szabályon); a digest az outboxot csoportosítja, üres ablakban nem küld,
+  és a **hiba mindig azonnal** megy.
 - **Streaming:** `GET /api/torrents/{id}/stream/{file}` a gateway-n, `Range`
   (206 + `Content-Range`); a daemon 256 KiB-os darabokban adja a fájlt, nem
   tölti memóriába. Sequential mellett watch-while-downloading.

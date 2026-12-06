@@ -367,6 +367,8 @@ enum Message {
     NotifyEnabled(bool),
     NotifySmtpEnabled(bool),
     NotifySmtpField(settings::SmtpField, String),
+    NotifyDigest(settings::DigestChoice),
+    NotifySmtpDigest(settings::DigestChoice),
     NotifyWebhookEnabled(bool),
     NotifyTest,
     NotifyTested(Result<u32, String>),
@@ -2090,6 +2092,18 @@ impl App {
             }
             Message::NotifySmtpField(field, value) => {
                 self.settings.notify.set_smtp(field, value);
+                Task::none()
+            }
+            Message::NotifyDigest(choice) => {
+                if let Some(index) = self.settings.notify_telegram {
+                    if let Some(row) = self.settings.notify.telegram.get_mut(index) {
+                        row.set_digest(choice.value().to_owned());
+                    }
+                }
+                Task::none()
+            }
+            Message::NotifySmtpDigest(choice) => {
+                self.settings.notify.smtp_digest = choice.value().to_owned();
                 Task::none()
             }
             Message::NotifyWebhookEnabled(value) => {
@@ -5269,6 +5283,18 @@ impl App {
                     ]
                     .spacing(8),
                     field(settings::TelegramField::ApiBase, TELEGRAM_API_BASE),
+                    column![
+                        text(i18n::t("Delivery"))
+                            .size(11)
+                            .color(theme::text_muted()),
+                        pick_list(
+                            settings::DigestChoice::ALL,
+                            Some(settings::DigestChoice::from_value(&row.digest)),
+                            Message::NotifyDigest,
+                        )
+                        .text_size(12),
+                    ]
+                    .spacing(3),
                     checkbox(i18n::t("Channel enabled"), row.enabled)
                         .on_toggle(Message::NotifyTelegramEnabled)
                         .size(14)
@@ -5289,11 +5315,7 @@ impl App {
             text(i18n::t("Digest and quiet hours (Telegram only)"))
                 .size(11)
                 .color(theme::text_muted()),
-            row![
-                digest_field(DigestField::Events, "10", notify),
-                digest_field(DigestField::Window, "30", notify),
-            ]
-            .spacing(8),
+            row![].spacing(8),
             row![
                 digest_field(DigestField::QuietStart, "23:00", notify),
                 digest_field(DigestField::QuietEnd, "07:00", notify),
@@ -5339,6 +5361,18 @@ impl App {
             ]
             .spacing(8),
             smtp_field(settings::SmtpField::Events, "finished, error"),
+            column![
+                text(i18n::t("Delivery"))
+                    .size(11)
+                    .color(theme::text_muted()),
+                pick_list(
+                    settings::DigestChoice::ALL,
+                    Some(settings::DigestChoice::from_value(&notify.smtp_digest)),
+                    Message::NotifySmtpDigest,
+                )
+                .text_size(12),
+            ]
+            .spacing(3),
         ]
         .spacing(6)
         .max_width(560.0);

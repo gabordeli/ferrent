@@ -58,6 +58,9 @@ token_file = "/etc/ferrent/token"
 # to = ["you@example.org"]
 # tls = "starttls"
 # events = ["finished", "error"]
+# Delivery: immediate, or one combined mail per interval. Errors never wait.
+# mode = "digest"
+# digest_every_secs = 900
 
 # [extract]
 # Unpack finished archives. Entries that would leave the target (absolute

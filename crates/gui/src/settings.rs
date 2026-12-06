@@ -1807,14 +1807,93 @@ impl WebhookField {
     }
 }
 
+/// The delivery picker's options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigestChoice {
+    Immediate,
+    M5,
+    M15,
+    M30,
+    M60,
+}
+
+impl DigestChoice {
+    pub const ALL: [Self; 5] = [Self::Immediate, Self::M5, Self::M15, Self::M30, Self::M60];
+
+    /// The value the form stores.
+    #[must_use]
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Immediate => "immediate",
+            Self::M5 => "5",
+            Self::M15 => "15",
+            Self::M30 => "30",
+            Self::M60 => "60",
+        }
+    }
+
+    #[must_use]
+    pub fn from_value(value: &str) -> Self {
+        match value {
+            "5" => Self::M5,
+            "15" => Self::M15,
+            "30" => Self::M30,
+            "60" => Self::M60,
+            _ => Self::Immediate,
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Immediate => crate::i18n::t("Immediately"),
+            Self::M5 => crate::i18n::t("Every 5 minutes"),
+            Self::M15 => crate::i18n::t("Every 15 minutes"),
+            Self::M30 => crate::i18n::t("Every 30 minutes"),
+            Self::M60 => crate::i18n::t("Every 60 minutes"),
+        }
+    }
+}
+
+impl std::fmt::Display for DigestChoice {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
+/// The GUI's delivery choices: `immediate` or a minute count.
+pub const DIGEST_CHOICES: [&str; 5] = ["immediate", "5", "15", "30", "60"];
+
+/// Maps the stored mode/interval pair onto one choice.
+#[must_use]
+pub fn digest_choice(mode: &str, secs: i64) -> String {
+    if mode.trim() == "digest" {
+        let minutes = (secs / 60).clamp(1, 60).to_string();
+        if DIGEST_CHOICES.contains(&minutes.as_str()) {
+            return minutes;
+        }
+    }
+    "immediate".to_owned()
+}
+
+/// Splits a choice into the stored mode/interval pair.
+#[must_use]
+pub fn digest_parts(choice: &str) -> (&'static str, i64) {
+    match choice {
+        "5" => ("digest", 300),
+        "15" => ("digest", 900),
+        "30" => ("digest", 1800),
+        "60" => ("digest", 3600),
+        _ => ("immediate", 0),
+    }
+}
+
 /// The `[notify]` table of the configuration document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotifyForm {
     pub enabled: bool,
     pub webhooks: Vec<WebhookRow>,
     pub telegram: Vec<TelegramRow>,
-    pub digest_events: String,
-    pub digest_window: String,
     pub quiet_start: String,
     pub quiet_end: String,
     pub timezone: String,
@@ -1828,6 +1907,8 @@ pub struct NotifyForm {
     pub smtp_from: String,
     pub smtp_to: String,
     pub smtp_events: String,
+    /// `immediate` or a minute count.
+    pub smtp_digest: String,
 }
 
 impl Default for NotifyForm {
@@ -1836,8 +1917,6 @@ impl Default for NotifyForm {
             enabled: true,
             webhooks: Vec::new(),
             telegram: Vec::new(),
-            digest_events: "10".to_owned(),
-            digest_window: "30".to_owned(),
             quiet_start: String::new(),
             quiet_end: String::new(),
             timezone: "UTC".to_owned(),
@@ -1851,6 +1930,7 @@ impl Default for NotifyForm {
             smtp_from: String::new(),
             smtp_to: String::new(),
             smtp_events: "finished, error".to_owned(),
+            smtp_digest: "immediate".to_owned(),
         }
     }
 }
@@ -1867,12 +1947,6 @@ impl NotifyForm {
         let Item::Table(table) = item else {
             return Err("notify must be a table".to_owned());
         };
-        let number = |key: &str, fallback: &str| {
-            table
-                .get(key)
-                .and_then(Item::as_integer)
-                .map_or_else(|| fallback.to_owned(), |value| value.to_string())
-        };
         let text = |key: &str, fallback: &str| {
             table
                 .get(key)
@@ -1884,8 +1958,6 @@ impl NotifyForm {
             enabled: table.get("enabled").and_then(Item::as_bool).unwrap_or(true),
             webhooks: Vec::new(),
             telegram: Vec::new(),
-            digest_events: number("digest_events", "10"),
-            digest_window: number("digest_window_secs", "30"),
             quiet_start: text("quiet_start", ""),
             quiet_end: text("quiet_end", ""),
             timezone: text("timezone", "UTC"),
@@ -1923,6 +1995,14 @@ impl NotifyForm {
             form.smtp_from = text("from", "");
             form.smtp_to = join("to");
             form.smtp_events = join("events");
+            form.smtp_digest = digest_choice(
+                smtp.get("mode")
+                    .and_then(Item::as_str)
+                    .unwrap_or("immediate"),
+                smtp.get("digest_every_secs")
+                    .and_then(Item::as_integer)
+                    .unwrap_or(0),
+            );
         }
         if let Some(item) = table.get("webhook") {
             let Item::ArrayOfTables(array) = item else {
@@ -1998,6 +2078,16 @@ impl NotifyForm {
                         .get("timeout_ms")
                         .and_then(Item::as_integer)
                         .map_or_else(|| "5000".to_owned(), |value| value.to_string()),
+                    digest: digest_choice(
+                        entry
+                            .get("mode")
+                            .and_then(Item::as_str)
+                            .unwrap_or("immediate"),
+                        entry
+                            .get("digest_every_secs")
+                            .and_then(Item::as_integer)
+                            .unwrap_or(0),
+                    ),
                 });
             }
         }
@@ -2034,16 +2124,6 @@ impl NotifyForm {
                 if !EVENT_NAMES.contains(&event.as_str()) {
                     return Err(format!("Telegram {}: unknown event {event:?}", index + 1));
                 }
-            }
-        }
-        for (label, text) in [
-            ("digest events", &self.digest_events),
-            ("digest window", &self.digest_window),
-        ] {
-            if !text.trim().is_empty() {
-                text.trim()
-                    .parse::<u64>()
-                    .map_err(|_| format!("Scheduler/notify {label} must be a whole number"))?;
             }
         }
         if self.timezone.trim().is_empty() {
@@ -2127,15 +2207,14 @@ impl NotifyForm {
             if let Ok(timeout) = row.timeout_ms.trim().parse::<i64>() {
                 entry["timeout_ms"] = value(timeout);
             }
+            let (mode, secs) = digest_parts(&row.digest);
+            entry["mode"] = value(mode);
+            if secs > 0 {
+                entry["digest_every_secs"] = value(secs);
+            }
             telegram.push(entry);
         }
         table["telegram"] = Item::ArrayOfTables(telegram);
-        if let Ok(events) = self.digest_events.trim().parse::<i64>() {
-            table["digest_events"] = value(events);
-        }
-        if let Ok(window) = self.digest_window.trim().parse::<i64>() {
-            table["digest_window_secs"] = value(window);
-        }
         if !self.quiet_start.trim().is_empty() {
             table["quiet_start"] = value(self.quiet_start.trim());
         }
@@ -2186,6 +2265,11 @@ impl NotifyForm {
             }
             smtp["events"] = value(list);
         }
+        let (mode, secs) = digest_parts(&self.smtp_digest);
+        smtp["mode"] = value(mode);
+        if secs > 0 {
+            smtp["digest_every_secs"] = value(secs);
+        }
         table["smtp"] = Item::Table(smtp);
         doc["notify"] = Item::Table(table);
         Ok(())
@@ -2223,8 +2307,6 @@ impl NotifyForm {
     /// Replaces one digest scalar.
     pub fn set_digest(&mut self, field: DigestField, text: String) {
         match field {
-            DigestField::Events => self.digest_events = text,
-            DigestField::Window => self.digest_window = text,
             DigestField::QuietStart => self.quiet_start = text,
             DigestField::QuietEnd => self.quiet_end = text,
             DigestField::Timezone => self.timezone = text,
@@ -2236,8 +2318,6 @@ impl NotifyForm {
     #[must_use]
     pub fn digest_text(&self, field: DigestField) -> &str {
         match field {
-            DigestField::Events => &self.digest_events,
-            DigestField::Window => &self.digest_window,
             DigestField::QuietStart => &self.quiet_start,
             DigestField::QuietEnd => &self.quiet_end,
             DigestField::Timezone => &self.timezone,
@@ -2296,6 +2376,8 @@ pub struct TelegramRow {
     pub enabled: bool,
     pub api_base: String,
     pub timeout_ms: String,
+    /// `immediate` or a minute count (5/15/30/60).
+    pub digest: String,
 }
 
 impl Default for TelegramRow {
@@ -2309,7 +2391,14 @@ impl Default for TelegramRow {
             enabled: true,
             api_base: "https://api.telegram.org".to_owned(),
             timeout_ms: "5000".to_owned(),
+            digest: "immediate".to_owned(),
         }
+    }
+}
+
+impl TelegramRow {
+    pub fn set_digest(&mut self, choice: String) {
+        self.digest = choice;
     }
 }
 
@@ -2380,8 +2469,6 @@ impl TelegramField {
 /// One editable digest/quiet-hours scalar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DigestField {
-    Events,
-    Window,
     QuietStart,
     QuietEnd,
     Timezone,
@@ -2392,8 +2479,6 @@ impl DigestField {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Events => crate::i18n::t("Digest events (0 = immediate)"),
-            Self::Window => crate::i18n::t("Digest window (s)"),
             Self::QuietStart => crate::i18n::t("Quiet start (HH:MM)"),
             Self::QuietEnd => crate::i18n::t("Quiet end (HH:MM)"),
             Self::Timezone => crate::i18n::t("Timezone"),
@@ -3368,6 +3453,15 @@ mod tests {
     }
 
     #[test]
+    fn the_delivery_choice_maps_to_mode_and_interval() {
+        assert_eq!(digest_choice("immediate", 0), "immediate");
+        assert_eq!(digest_choice("digest", 900), "15");
+        assert_eq!(digest_parts("15"), ("digest", 900));
+        assert_eq!(digest_parts("immediate"), ("immediate", 0));
+        assert_eq!(digest_parts("bogus"), ("immediate", 0));
+    }
+
+    #[test]
     fn smtp_fields_round_trip_and_keep_the_stored_password() {
         let form = NotifyForm {
             smtp_enabled: true,
@@ -3379,6 +3473,7 @@ mod tests {
             smtp_from: "ferrent@example.org".to_owned(),
             smtp_to: "a@example.org, b@example.org".to_owned(),
             smtp_events: "finished, error".to_owned(),
+            smtp_digest: "15".to_owned(),
             ..NotifyForm::default()
         };
         let mut doc = DocumentMut::new();
@@ -3392,6 +3487,26 @@ mod tests {
         assert_eq!(parsed.smtp_to, "a@example.org, b@example.org");
         // A sealed password comes back verbatim; the form never re-seals it.
         assert_eq!(parsed.smtp_password, "enc:sealed");
+        assert_eq!(parsed.smtp_digest, "15", "digest survives the roundtrip");
+        assert!(rendered.contains("mode = \"digest\""), "{rendered}");
+        assert!(rendered.contains("digest_every_secs = 900"), "{rendered}");
+    }
+
+    #[test]
+    fn a_telegram_digest_survives_the_roundtrip() {
+        let form = NotifyForm {
+            telegram: vec![TelegramRow {
+                bot_token: "t".to_owned(),
+                chat_id: "1".to_owned(),
+                digest: "30".to_owned(),
+                ..TelegramRow::default()
+            }],
+            ..NotifyForm::default()
+        };
+        let mut doc = DocumentMut::new();
+        form.render_into(&mut doc).expect("render");
+        let parsed = NotifyForm::from_toml(&doc.to_string()).expect("reparse");
+        assert_eq!(parsed.telegram[0].digest, "30");
     }
 
     #[test]

@@ -443,6 +443,10 @@ pub struct NotifySmtpConfig {
     /// Event names (`finished`, `error`, ...); empty means every event.
     pub events: Vec<String>,
     pub timeout_ms: u64,
+    /// `immediate` or `digest` (one combined mail per interval).
+    pub mode: String,
+    /// Digest interval in seconds; 0 when immediate.
+    pub digest_every_secs: u64,
 }
 
 impl Default for NotifySmtpConfig {
@@ -460,6 +464,8 @@ impl Default for NotifySmtpConfig {
             // A slow relay (a shared mailbox server) can take longer than a
             // quick HTTP POST; 20 s keeps a normal handshake off the retry path.
             timeout_ms: 20_000,
+            mode: "immediate".to_owned(),
+            digest_every_secs: 0,
         }
     }
 }
@@ -502,6 +508,7 @@ impl NotifySmtpConfig {
         if !(100..=60_000).contains(&self.timeout_ms) {
             return Err("notify.smtp.timeout_ms must be between 100 and 60000".to_owned());
         }
+        crate::notify::validate_digest(&self.mode, self.digest_every_secs)?;
         Ok(())
     }
 }

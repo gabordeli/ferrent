@@ -78,6 +78,7 @@ fn webhook_delivery(base: &str, secret: &str) -> Delivery {
         secret: secret.to_owned(),
         telegram: None,
         smtp: None,
+        digest_every_secs: 0,
         timeout_ms: 2000,
         attempt: 0,
         next_at: 0,
@@ -106,6 +107,7 @@ fn telegram_delivery(base: &str) -> Delivery {
             message_thread_id: "5".to_owned(),
         }),
         smtp: None,
+        digest_every_secs: 0,
         timeout_ms: 2000,
         attempt: 0,
         next_at: 0,
@@ -119,7 +121,7 @@ fn telegram_delivery(base: &str) -> Delivery {
 #[test]
 fn webhook_posts_json_with_headers_and_signature() {
     let (base, handle) = fake_server(200, "");
-    let outcome = notify::send(&webhook_delivery(&base, "s3cret"), None);
+    let outcome = notify::send(&webhook_delivery(&base, "s3cret"), None, None);
     assert_eq!(outcome.status, Some(200), "{outcome:?}");
 
     let request = handle.join().expect("server");
@@ -133,7 +135,7 @@ fn webhook_posts_json_with_headers_and_signature() {
 #[test]
 fn telegram_posts_send_message_with_thread_and_html() {
     let (base, handle) = fake_server(200, "");
-    let outcome = notify::send(&telegram_delivery(&base), None);
+    let outcome = notify::send(&telegram_delivery(&base), None, None);
     assert_eq!(outcome.status, Some(200), "{outcome:?}");
 
     let request = handle.join().expect("server");
@@ -150,7 +152,7 @@ fn telegram_posts_send_message_with_thread_and_html() {
 #[test]
 fn telegram_429_reports_the_retry_after_hint() {
     let (base, handle) = fake_server(429, r#"{"ok":false,"parameters":{"retry_after":7}}"#);
-    let outcome = notify::send(&telegram_delivery(&base), None);
+    let outcome = notify::send(&telegram_delivery(&base), None, None);
     assert_eq!(outcome.status, Some(429));
     assert_eq!(outcome.retry_after, Some(7));
     assert!(outcome.retryable());
@@ -160,12 +162,12 @@ fn telegram_429_reports_the_retry_after_hint() {
 #[test]
 fn a_five_hundred_is_retryable_and_a_four_hundred_is_not() {
     let (base, handle) = fake_server(500, "");
-    let outcome = notify::send(&webhook_delivery(&base, ""), None);
+    let outcome = notify::send(&webhook_delivery(&base, ""), None, None);
     assert!(outcome.retryable());
     handle.join().expect("server");
 
     let (base, handle) = fake_server(400, "");
-    let outcome = notify::send(&webhook_delivery(&base, ""), None);
+    let outcome = notify::send(&webhook_delivery(&base, ""), None, None);
     assert!(!outcome.retryable());
     handle.join().expect("server");
 }
@@ -178,6 +180,8 @@ fn quiet_hours_hold_telegram_deliveries() {
         bot_token: "t".to_owned(),
         chat_id: "1".to_owned(),
         api_base: "http://127.0.0.1:9".to_owned(),
+        mode: "digest".to_owned(),
+        digest_every_secs: 300,
         ..TelegramRule::default()
     }];
     let event = ferrent_daemon::events::HookEvent {
@@ -214,8 +218,8 @@ fn quiet_hours_hold_telegram_deliveries() {
         quiet: Some((23 * 60, 7 * 60)),
         local_minute: 23 * 60 + 30,
     };
-    let report =
-        notify::process(&mut store, 0, policy, &mut |_, _| SendOutcome::ok(200)).expect("process");
+    let report = notify::process(&mut store, 301, policy, &mut |_, _, _| SendOutcome::ok(200))
+        .expect("process");
     assert_eq!(report.sent, 0, "quiet hours hold the digest");
     let deliveries = notify::deliveries(&store).expect("deliveries");
     assert_eq!(deliveries.len(), 10);

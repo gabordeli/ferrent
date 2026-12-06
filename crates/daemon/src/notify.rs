@@ -108,6 +108,10 @@ pub struct TelegramRule {
     /// API root; overridable for tests.
     pub api_base: String,
     pub timeout_ms: u64,
+    /// `immediate` or `digest`.
+    pub mode: String,
+    /// One combined message per this many seconds; 0 when immediate.
+    pub digest_every_secs: u64,
 }
 
 impl Default for TelegramRule {
@@ -121,7 +125,37 @@ impl Default for TelegramRule {
             enabled: true,
             api_base: TELEGRAM_API_BASE.to_owned(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
+            mode: "immediate".to_owned(),
+            digest_every_secs: 0,
         }
+    }
+}
+
+/// Entries in one aggregated message; a bigger batch would be unreadable.
+const DIGEST_BATCH: usize = 50;
+
+/// The intervals the GUI offers; the config accepts anything in this range.
+pub const DIGEST_PRESETS: [u64; 4] = [300, 900, 1800, 3600];
+
+/// The effective digest interval of a channel.
+///
+/// `error` never waits: the caller passes the event kind and gets 0 for it.
+#[must_use]
+pub fn digest_interval(mode: &str, secs: u64) -> u64 {
+    if mode.trim() == "digest" {
+        secs.clamp(60, 3600)
+    } else {
+        0
+    }
+}
+
+/// Checks the mode/interval pair of a channel.
+pub fn validate_digest(mode: &str, secs: u64) -> Result<(), String> {
+    match mode.trim() {
+        "immediate" => Ok(()),
+        "digest" if (60..=3600).contains(&secs) => Ok(()),
+        "digest" => Err("a digest interval must be between 60 and 3600 seconds".to_owned()),
+        other => Err(format!("unknown delivery mode {other:?}")),
     }
 }
 
@@ -145,6 +179,7 @@ impl TelegramRule {
                 return Err(format!("telegram event {event:?} is unknown"));
             }
         }
+        validate_digest(&self.mode, self.digest_every_secs)?;
         Ok(())
     }
 
@@ -228,6 +263,9 @@ pub struct Delivery {
     /// Set for SMTP deliveries.
     #[serde(default)]
     pub smtp: Option<SmtpTarget>,
+    /// One combined message per this many seconds; 0 sends immediately.
+    #[serde(default)]
+    pub digest_every_secs: u64,
     pub timeout_ms: u64,
     pub attempt: u32,
     pub next_at: i64,
@@ -340,6 +378,32 @@ impl Delivery {
         )
     }
 
+    /// HTML body for an aggregated e-mail.
+    #[must_use]
+    pub fn email_digest_html(&self, plain: &str) -> String {
+        let rows = plain
+            .lines()
+            .map(|line| format!("<div style=\"padding:2px 0\">{}</div>", escape_html(line)))
+            .collect::<String>();
+        format!(
+            r#"<div style="background:#f2f5f9;padding:24px">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">
+    <div style="background:#0d1b2a;padding:18px 24px">
+      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        <td width="40" height="40" align="center" style="background:#8ee7ff;border-radius:10px;color:#0d1b2a;font:700 24px/40px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">F</td>
+        <td style="padding-left:12px;color:#8ee7ff;font:600 12px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;letter-spacing:0.14em">FERRENT</td>
+      </tr></table>
+    </div>
+    <div style="padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155">{rows}</div>
+    <div style="padding:14px 24px;border-top:1px solid #eef1f5;color:#7b8a9e;font-size:12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+      Ferrent · digest
+    </div>
+  </div>
+</div>"#,
+            rows = rows,
+        )
+    }
+
     /// The Telegram message for one delivery.
     #[must_use]
     pub fn telegram_text(&self) -> String {
@@ -355,12 +419,19 @@ impl Delivery {
     }
 
     fn channel_key(&self) -> String {
-        match &self.telegram {
-            Some(target) => format!("telegram:{}:{}", target.chat_id, target.message_thread_id),
-            None => format!("webhook:{}", self.url),
+        if let Some(target) = &self.smtp {
+            format!("email:{}:{}", target.from, target.to.join(","))
+        } else if let Some(target) = &self.telegram {
+            format!("telegram:{}:{}", target.chat_id, target.message_thread_id)
+        } else {
+            format!("webhook:{}", self.url)
         }
     }
 }
+
+/// A send function: the delivery plus the digest bodies when the channel
+/// aggregates (HTML for Telegram, plain for e-mail).
+pub type Sender<'a> = &'a mut dyn FnMut(&Delivery, Option<&str>, Option<&str>) -> SendOutcome;
 
 /// What one send attempt produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,10 +484,10 @@ fn agent(timeout_ms: u64) -> ureq::Agent {
 
 /// Sends one delivery (webhook JSON or Telegram message).
 #[must_use]
-pub fn send(delivery: &Delivery, text: Option<&str>) -> SendOutcome {
+pub fn send(delivery: &Delivery, html: Option<&str>, plain: Option<&str>) -> SendOutcome {
     match (&delivery.telegram, &delivery.smtp) {
-        (Some(target), _) => send_telegram(delivery, target, text),
-        (_, Some(target)) => send_email(delivery, target, text),
+        (Some(target), _) => send_telegram(delivery, target, html),
+        (_, Some(target)) => send_email(delivery, target, plain),
         _ => send_webhook(delivery),
     }
 }
@@ -441,11 +512,14 @@ pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) 
         }
     }
     // `text` carries the Telegram digest markup; e-mail sends its own parts.
-    let _ = text;
     use lettre::message::MultiPart;
     // No image part: a shared mailbox provider rejects the attachment shape as
     // spam, and the brand mark is drawn in the HTML card instead.
-    let message = MultiPart::alternative_plain_html(delivery.email_body(), delivery.email_html());
+    let (body, html) = match text {
+        Some(digest) => (digest.to_owned(), delivery.email_digest_html(digest)),
+        None => (delivery.email_body(), delivery.email_html()),
+    };
+    let message = MultiPart::alternative_plain_html(body, html);
     let email = match builder.multipart(message) {
         Ok(email) => email,
         Err(error) => return SendOutcome::failed(None, error.to_string()),
@@ -657,6 +731,8 @@ pub fn enqueue_at(
             secret: rule.secret.clone(),
             telegram: None,
             smtp: None,
+            // A digest would have to split a JSON body; webhooks stay immediate.
+            digest_every_secs: 0,
             timeout_ms: rule.timeout_ms.clamp(100, 60_000),
             attempt: 0,
             next_at: now,
@@ -699,6 +775,11 @@ pub fn enqueue_at(
             secret: String::new(),
             telegram: Some(target),
             smtp: None,
+            digest_every_secs: if event.kind == EventKind::Error {
+                0
+            } else {
+                digest_interval(&rule.mode, rule.digest_every_secs)
+            },
             timeout_ms: rule.timeout_ms.clamp(100, 60_000),
             attempt: 0,
             next_at: now,
@@ -746,6 +827,11 @@ pub fn enqueue_at(
                 secret: String::new(),
                 telegram: None,
                 smtp: Some(target),
+                digest_every_secs: if event.kind == EventKind::Error {
+                    0
+                } else {
+                    digest_interval(&smtp.mode, smtp.digest_every_secs)
+                },
                 timeout_ms: smtp.timeout_ms.clamp(100, 60_000),
                 attempt: 0,
                 next_at: now,
@@ -865,17 +951,19 @@ pub fn process(
     store: &mut dyn StateStore,
     now: i64,
     policy: DigestPolicy,
-    send: &mut dyn FnMut(&Delivery, Option<&str>) -> SendOutcome,
+    send: Sender<'_>,
 ) -> Result<OutboxStatus, StoreError> {
     let mut report = OutboxStatus::default();
-    let mut telegram: BTreeMap<String, Vec<Delivery>> = BTreeMap::new();
+    let mut digests: BTreeMap<String, Vec<Delivery>> = BTreeMap::new();
     let pending = deliveries(store)?;
     for mut delivery in pending {
         if delivery.dead || delivery.next_at > now || delivery.attempt >= MAX_ATTEMPTS {
             continue;
         }
-        if delivery.telegram.is_some() && policy.events > 0 {
-            telegram
+        // A channel with an interval waits for its window; everything else
+        // (including every error) sends on its own.
+        if delivery.digest_every_secs > 0 {
+            digests
                 .entry(delivery.channel_key())
                 .or_default()
                 .push(delivery);
@@ -884,8 +972,8 @@ pub fn process(
         apply_outcome(store, &mut delivery, now, policy, send, &mut report)?;
     }
 
-    for (_, group) in telegram {
-        if policy.quiet_now() {
+    for (_, group) in digests {
+        if group[0].telegram.is_some() && policy.quiet_now() {
             let until = i64::try_from(policy.minutes_until_quiet_end() * 60).unwrap_or(0);
             for mut delivery in group {
                 delivery.next_at = now.saturating_add(until.max(1));
@@ -901,14 +989,13 @@ pub fn process(
             .min()
             .unwrap_or(now);
         let age = u64::try_from(now.saturating_sub(oldest)).unwrap_or(0);
-        let ready =
-            group.len() >= policy.events || (policy.window_secs > 0 && age >= policy.window_secs);
-        if !ready {
+        if age < group[0].digest_every_secs {
             continue;
         }
-        for batch in group.chunks(policy.events.max(1)) {
-            let text = digest_text(batch);
-            let outcome = send(&batch[0], Some(&text));
+        for batch in group.chunks(DIGEST_BATCH) {
+            let html = digest_text(batch);
+            let plain = digest_plain(batch);
+            let outcome = send(&batch[0], Some(&html), Some(&plain));
             if outcome
                 .status
                 .is_some_and(|status| (200..300).contains(&status))
@@ -949,7 +1036,7 @@ fn apply_outcome(
     delivery: &mut Delivery,
     now: i64,
     policy: DigestPolicy,
-    send: &mut dyn FnMut(&Delivery, Option<&str>) -> SendOutcome,
+    send: Sender<'_>,
     report: &mut OutboxStatus,
 ) -> Result<(), StoreError> {
     if delivery.telegram.is_some() && policy.quiet_now() {
@@ -960,7 +1047,7 @@ fn apply_outcome(
         store.put(&delivery_key(delivery.seq), &bytes)?;
         return Ok(());
     }
-    let outcome = send(delivery, None);
+    let outcome = send(delivery, None, None);
     delivery.attempt = delivery.attempt.saturating_add(1);
     delivery.last_status = outcome.status;
     delivery.last_error = outcome.error.clone();
@@ -1001,6 +1088,20 @@ pub fn digest_text(group: &[Delivery]) -> String {
         ));
     }
     truncate_chars(&text, TELEGRAM_MAX_CHARS)
+}
+
+/// Plain-text rollup for the e-mail digest.
+#[must_use]
+pub fn digest_plain(group: &[Delivery]) -> String {
+    let mut text = format!("Ferrent · {} event(s)\n", group.len());
+    for delivery in group {
+        text.push_str(&format!(
+            "- {}: {}\n",
+            delivery.event.as_str(),
+            delivery.name
+        ));
+    }
+    truncate_chars(&text, 8000)
 }
 
 /// Escapes the three characters Telegram's HTML mode interprets.
@@ -1288,6 +1389,7 @@ mod tests {
             secret: String::new(),
             telegram: None,
             smtp: None,
+            digest_every_secs: 0,
             timeout_ms: 5_000,
             attempt: 0,
             next_at: 0,
@@ -1487,7 +1589,7 @@ mod tests {
 
         let mut now = 0;
         for attempt in 1..=MAX_ATTEMPTS {
-            let report = process(&mut store, now, DigestPolicy::default(), &mut |_, _| {
+            let report = process(&mut store, now, DigestPolicy::default(), &mut |_, _, _| {
                 SendOutcome::failed(Some(500), "boom")
             })
             .expect("process");
@@ -1510,7 +1612,7 @@ mod tests {
             &mut store,
             now + 10_000,
             DigestPolicy::default(),
-            &mut |_, _| SendOutcome::ok(200),
+            &mut |_, _, _| SendOutcome::ok(200),
         )
         .expect("process");
         assert_eq!(report.sent, 0);
@@ -1523,14 +1625,14 @@ mod tests {
         let mut store = MemoryStore::new();
         let webhooks = vec![webhook("https://one.example/hook")];
         enqueue_at(&mut store, &event(1), "", rules(&webhooks, &[]), 0).expect("queue");
-        process(&mut store, 0, DigestPolicy::default(), &mut |_, _| {
+        process(&mut store, 0, DigestPolicy::default(), &mut |_, _, _| {
             SendOutcome::ok(204)
         })
         .expect("process");
         assert!(deliveries(&store).expect("deliveries").is_empty());
 
         enqueue_at(&mut store, &event(2), "", rules(&webhooks, &[]), 0).expect("queue");
-        process(&mut store, 0, DigestPolicy::default(), &mut |_, _| {
+        process(&mut store, 0, DigestPolicy::default(), &mut |_, _, _| {
             SendOutcome::failed(Some(400), "bad")
         })
         .expect("process");
@@ -1546,7 +1648,7 @@ mod tests {
             error: Some("rate limit".to_owned()),
             retry_after: Some(7),
         };
-        let report = process(&mut store, 0, DigestPolicy::default(), &mut |_, _| {
+        let report = process(&mut store, 0, DigestPolicy::default(), &mut |_, _, _| {
             outcome.clone()
         })
         .expect("process");
@@ -1562,83 +1664,119 @@ mod tests {
     fn quiet_hours_hold_telegram_but_not_webhooks() {
         let mut store = MemoryStore::new();
         let webhooks = vec![webhook("https://one.example/hook")];
-        enqueue_at(
-            &mut store,
-            &event(1),
-            "",
-            rules(&webhooks, &[telegram("42")]),
-            0,
-        )
-        .expect("queue");
+        let digest = TelegramRule {
+            mode: "digest".to_owned(),
+            digest_every_secs: 300,
+            ..telegram("42")
+        };
+        enqueue_at(&mut store, &event(1), "", rules(&webhooks, &[digest]), 0).expect("queue");
         let policy = DigestPolicy {
             quiet: Some((23 * 60, 7 * 60)),
             local_minute: 23 * 60 + 30,
             ..DigestPolicy::default()
         };
+        // Due, but the quiet hours hold the digest.
         let report =
-            process(&mut store, 0, policy, &mut |_, _| SendOutcome::ok(200)).expect("process");
+            process(&mut store, 301, policy, &mut |_, _, _| SendOutcome::ok(200)).expect("process");
         assert_eq!(report.sent, 1, "the webhook is immediate");
         let remaining = deliveries(&store).expect("deliveries");
         assert_eq!(remaining.len(), 1);
         assert!(remaining[0].telegram.is_some());
-        assert_eq!(remaining[0].next_at, 450 * 60, "held until 07:00 local");
+        assert_eq!(
+            remaining[0].next_at,
+            301 + 450 * 60,
+            "held until 07:00 local"
+        );
     }
 
     #[test]
-    fn digest_waits_for_ten_events_or_the_window() {
+    fn a_digest_channel_flushes_one_message_per_window() {
         let mut store = MemoryStore::new();
-        let telegram_rules = vec![telegram("42")];
-        for seq in 1..=100 {
-            enqueue_at(&mut store, &event(seq), "", rules(&[], &telegram_rules), 0).expect("queue");
-        }
-        let policy = DigestPolicy {
-            events: 10,
-            window_secs: 30,
-            ..DigestPolicy::default()
+        let digest = TelegramRule {
+            mode: "digest".to_owned(),
+            digest_every_secs: 300,
+            ..telegram("42")
         };
-        let mut texts = Vec::new();
-        let report = process(&mut store, 0, policy, &mut |_, text| {
-            texts.push(text.unwrap_or_default().to_owned());
+        for seq in 1..=3 {
+            enqueue_at(
+                &mut store,
+                &event(seq),
+                "",
+                rules(&[], std::slice::from_ref(&digest)),
+                0,
+            )
+            .expect("queue");
+        }
+        // Fresh events: the window has not passed yet.
+        let report = process(&mut store, 10, DigestPolicy::default(), &mut |_, _, _| {
             SendOutcome::ok(200)
         })
         .expect("process");
-        assert_eq!(report.sent, 100);
-        assert_eq!(texts.len(), 10, "100 events become 10 digest messages");
-        assert!(texts[0].contains("10 event(s)"), "{}", texts[0]);
+        assert_eq!(report.sent, 0);
 
-        // Below the threshold the window decides.
-        for seq in 101..=105 {
-            enqueue_at(&mut store, &event(seq), "", rules(&[], &telegram_rules), 0).expect("queue");
-        }
-        let report =
-            process(&mut store, 10, policy, &mut |_, _| SendOutcome::ok(200)).expect("process");
-        assert_eq!(report.sent, 0, "5 events and 10 s are not enough");
-        let report =
-            process(&mut store, 31, policy, &mut |_, _| SendOutcome::ok(200)).expect("process");
-        assert_eq!(report.sent, 5, "the 30 s window flushes them");
+        let mut messages = Vec::new();
+        let report = process(
+            &mut store,
+            301,
+            DigestPolicy::default(),
+            &mut |_, html, plain| {
+                messages.push((
+                    html.unwrap_or_default().to_owned(),
+                    plain.unwrap_or_default().to_owned(),
+                ));
+                SendOutcome::ok(200)
+            },
+        )
+        .expect("process");
+        assert_eq!(report.sent, 3, "all three deliveries are cleared");
+        assert_eq!(messages.len(), 1, "one combined message");
+        assert!(messages[0].0.contains("3 event(s)"), "{}", messages[0].0);
+        assert!(messages[0].1.contains("- finished:"), "{}", messages[0].1);
+
+        // An error never waits for the window.
+        let broken = HookEvent {
+            kind: EventKind::Error,
+            ..event(9)
+        };
+        enqueue_at(&mut store, &broken, "", rules(&[], &[digest]), 0).expect("queue");
+        let report = process(&mut store, 302, DigestPolicy::default(), &mut |_, _, _| {
+            SendOutcome::ok(200)
+        })
+        .expect("process");
+        assert_eq!(report.sent, 1, "the error goes out immediately");
     }
 
     #[test]
     fn a_thousand_events_drain_within_a_minute() {
         let mut store = MemoryStore::new();
-        let telegram_rules = vec![telegram("42")];
+        let digest = TelegramRule {
+            mode: "digest".to_owned(),
+            digest_every_secs: 60,
+            ..telegram("42")
+        };
         for seq in 1..=1_000 {
-            enqueue_at(&mut store, &event(seq), "", rules(&[], &telegram_rules), 0).expect("queue");
+            enqueue_at(
+                &mut store,
+                &event(seq),
+                "",
+                rules(&[], std::slice::from_ref(&digest)),
+                0,
+            )
+            .expect("queue");
         }
         let started = std::time::Instant::now();
-        let policy = DigestPolicy {
-            events: 10,
-            window_secs: 30,
-            ..DigestPolicy::default()
-        };
         let mut sent = 0;
-        let report = process(&mut store, 0, policy, &mut |_, _| {
+        let report = process(&mut store, 61, DigestPolicy::default(), &mut |_, _, _| {
             sent += 1;
             SendOutcome::ok(200)
         })
         .expect("process");
         assert_eq!(report.sent, 1_000);
-        assert_eq!(sent, 100, "1000 events become 100 digest messages");
+        assert_eq!(
+            sent,
+            1_000_usize.div_ceil(DIGEST_BATCH),
+            "the batch cap splits the rollup"
+        );
         assert!(
             started.elapsed() < std::time::Duration::from_secs(60),
             "{:?}",
@@ -1665,6 +1803,7 @@ mod tests {
                 message_thread_id: String::new(),
             }),
             smtp: None,
+            digest_every_secs: 0,
             timeout_ms: 1000,
             attempt: 0,
             next_at: 0,
