@@ -1139,6 +1139,15 @@ onBeforeUnmount(() => {
                   <span class="file-path" :title="file.path">{{ file.path }}</span>
                   <span v-if="file.priority === 0" class="file-skip">{{ t("files.skipped") }}</span>
                   <span class="file-size">{{ formatBytes(file.size) }}</span>
+                  <a
+                    class="file-stream"
+                    :href="`/api/torrents/${torrentId}/stream/${file.index}`"
+                    target="_blank"
+                    rel="noopener"
+                    :title="t('files.stream')"
+                  >
+                    {{ t("files.stream") }}
+                  </a>
                   <button
                     v-if="canWrite"
                     class="file-only"

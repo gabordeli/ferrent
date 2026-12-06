@@ -7,8 +7,11 @@
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use axum::http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -22,10 +25,12 @@ use ferrent_protocol::v1::{
     RecheckTorrentRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
     RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest, SetConfigRequest,
     SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
-    SetTorrentLimitsRequest, SetWebSeedsRequest, SortField, Torrent, TorrentState,
+    SetTorrentLimitsRequest, SetWebSeedsRequest, SortField, StreamFileRequest, Torrent,
+    TorrentState,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio_stream::StreamExt as _;
 
 use crate::{AppState, Session, sse};
 
@@ -1039,6 +1044,148 @@ pub async fn rename_torrent(
     Ok(Json(json!({ "id": id, "name": torrent.name })).into_response())
 }
 
+/// One byte window of a streamed file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Why a Range header could not be honoured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeError {
+    /// Syntactically broken or multi-range.
+    Malformed,
+    /// A well-formed range that starts past the end.
+    Unsatisfiable,
+}
+
+/// Parses one `bytes=` range against the file size.
+///
+/// Only a single range is supported: players ask for one window and a
+/// multipart response would make the body a different animal.
+pub fn parse_range(value: Option<&str>, size: u64) -> Result<Option<ByteRange>, RangeError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    let Some(spec) = value.strip_prefix("bytes=") else {
+        return Err(RangeError::Malformed);
+    };
+    if spec.contains(',') {
+        return Err(RangeError::Malformed);
+    }
+    let Some((start, end)) = spec.split_once('-') else {
+        return Err(RangeError::Malformed);
+    };
+    let (start, end) = (start.trim(), end.trim());
+    if start.is_empty() {
+        // A suffix range: the last N bytes.
+        let Some(suffix) = end.parse::<u64>().ok().filter(|suffix| *suffix > 0) else {
+            return Err(RangeError::Malformed);
+        };
+        if size == 0 {
+            return Err(RangeError::Unsatisfiable);
+        }
+        let start = size.saturating_sub(suffix);
+        return Ok(Some(ByteRange {
+            start,
+            end: size - 1,
+        }));
+    }
+    let start = start.parse::<u64>().map_err(|_| RangeError::Malformed)?;
+    if start >= size {
+        return Err(RangeError::Unsatisfiable);
+    }
+    let end = if end.is_empty() {
+        size - 1
+    } else {
+        end.parse::<u64>()
+            .map_err(|_| RangeError::Malformed)?
+            .min(size - 1)
+    };
+    if end < start {
+        return Err(RangeError::Unsatisfiable);
+    }
+    Ok(Some(ByteRange { start, end }))
+}
+
+/// `GET /api/torrents/{id}/stream/{index}` with a single Range window.
+pub async fn stream_file(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    Path((id, index)): Path<(u64, u32)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let mut client = client(&state, &session)?;
+    let files = client
+        .get_torrent_files(GetTorrentFilesRequest { id })
+        .await
+        .map_err(grpc)?
+        .into_inner()
+        .files;
+    let Some(file) = files.get(index as usize) else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("file index {index} is out of range"),
+        ));
+    };
+    let size = file.size;
+    let range = match parse_range(
+        headers.get(RANGE).and_then(|value| value.to_str().ok()),
+        size,
+    ) {
+        Ok(range) => range,
+        Err(RangeError::Unsatisfiable) => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(CONTENT_RANGE, format!("bytes */{size}"))],
+            )
+                .into_response());
+        }
+        Err(RangeError::Malformed) => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "unsupported Range header",
+            ));
+        }
+    };
+    let (offset, length) = match range {
+        Some(range) => (range.start, range.end - range.start + 1),
+        None => (0, size),
+    };
+    let stream = client
+        .stream_file(StreamFileRequest {
+            id,
+            index,
+            offset,
+            length,
+        })
+        .await
+        .map_err(grpc)?
+        .into_inner()
+        .map(|item| {
+            item.map(|chunk| Bytes::from(chunk.data))
+                .map_err(std::io::Error::other)
+        });
+    let mut response = Response::builder()
+        .header(ACCEPT_RANGES, "bytes")
+        .header(CONTENT_TYPE, "application/octet-stream")
+        .header(CONTENT_LENGTH, length.to_string());
+    if range.is_some() {
+        response = response.status(StatusCode::PARTIAL_CONTENT).header(
+            CONTENT_RANGE,
+            format!(
+                "bytes {offset}-{}/{size}",
+                offset + length.saturating_sub(1)
+            ),
+        );
+    }
+    response
+        .body(Body::from_stream(stream))
+        .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+}
+
 /// Body of a piece boost; both flags are independent.
 #[derive(Debug, Deserialize)]
 pub struct PieceBoostBody {
@@ -1282,6 +1429,45 @@ pub async fn delete_label(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn range_header_windows() {
+        use super::{ByteRange, RangeError, parse_range};
+        assert_eq!(parse_range(None, 100), Ok(None));
+        assert_eq!(
+            parse_range(Some("bytes=10-19"), 100),
+            Ok(Some(ByteRange { start: 10, end: 19 }))
+        );
+        assert_eq!(
+            parse_range(Some("bytes=90-"), 100),
+            Ok(Some(ByteRange { start: 90, end: 99 }))
+        );
+        assert_eq!(
+            parse_range(Some("bytes=-10"), 100),
+            Ok(Some(ByteRange { start: 90, end: 99 }))
+        );
+        // A range that runs past the end is clipped to the last byte.
+        assert_eq!(
+            parse_range(Some("bytes=95-500"), 100),
+            Ok(Some(ByteRange { start: 95, end: 99 }))
+        );
+        assert_eq!(
+            parse_range(Some("bytes=100-"), 100),
+            Err(RangeError::Unsatisfiable)
+        );
+        assert_eq!(
+            parse_range(Some("bytes=0-1,4-5"), 100),
+            Err(RangeError::Malformed)
+        );
+        assert_eq!(
+            parse_range(Some("items=0-1"), 100),
+            Err(RangeError::Malformed)
+        );
+        assert_eq!(
+            parse_range(Some("bytes=-0"), 100),
+            Err(RangeError::Malformed)
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -56,6 +56,7 @@ vi.mock("../api", () => ({
   recheckTorrent: vi.fn(),
   moveTorrent: vi.fn(),
   removeTorrent: vi.fn(),
+  renameTorrent: vi.fn(),
 }));
 
 beforeEach(() => {

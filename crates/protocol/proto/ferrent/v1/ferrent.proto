@@ -70,6 +70,9 @@ service Ferrent {
   rpc ForceAnnounce(ForceAnnounceRequest) returns (ForceAnnounceResponse);
   // Streams torrent deltas to the client.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
+  // Streams one file's bytes. The caller sends the Range window, so a player
+  // can seek without the whole payload travelling through the daemon.
+  rpc StreamFile(StreamFileRequest) returns (stream StreamFileChunk);
   // Moves a torrent up or down in the download queue.
   rpc MoveTorrent(MoveTorrentRequest) returns (MoveTorrentResponse);
   // Points a torrent at another save path without copying, then re-checks it.
@@ -668,6 +671,20 @@ message ListTorrentsResponse {
 message WatchRequest {}
 
 // One delta from the daemon.
+message StreamFileRequest {
+  uint64 id = 1;
+  // Zero-based index, in the order of GetTorrentFiles.
+  uint32 index = 2;
+  // First byte to send.
+  uint64 offset = 3;
+  // Bytes to send; 0 means to the end of the file.
+  uint64 length = 4;
+}
+
+message StreamFileChunk {
+  bytes data = 1;
+}
+
 message WatchResponse {
   // The delta kind.
   oneof event {

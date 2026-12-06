@@ -3,10 +3,12 @@
 pub mod tls;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Seek as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio_stream::wrappers::ReceiverStream;
 
 use ferrent_engine::{
     AddTorrent, EngineError, EngineEvent, EngineSettings, TorrentEngine, TorrentId, TorrentLimits,
@@ -46,9 +48,10 @@ use ferrent_protocol::v1::{
     SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
     SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse,
     SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse,
-    SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, TestListenPortRequest,
-    TestListenPortResponse, Torrent, TorrentFile, TorrentFinished, TorrentPeer, TorrentState,
-    TorrentTracker, UpdateLabelRequest, UserInfo, WatchRequest, WatchResponse,
+    SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, StreamFileChunk,
+    StreamFileRequest, TestListenPortRequest, TestListenPortResponse, Torrent, TorrentFile,
+    TorrentFinished, TorrentPeer, TorrentState, TorrentTracker, UpdateLabelRequest, UserInfo,
+    WatchRequest, WatchResponse,
 };
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -86,6 +89,9 @@ pub struct AggregateStatus {
 }
 
 /// Shared daemon state used by the RPC service.
+/// Bytes per streamed chunk; keeps a 4 GiB file off the heap.
+const STREAM_CHUNK: u64 = 256 * 1024;
+
 pub struct AppState {
     pub engine: Arc<Mutex<Box<dyn TorrentEngine>>>,
     pub(crate) mirror: Arc<StateMirror>,
@@ -2482,6 +2488,8 @@ impl Ferrent for FerrentService {
     }
 
     type WatchStream = Pin<Box<dyn Stream<Item = Result<WatchResponse, Status>> + Send + 'static>>;
+    type StreamFileStream =
+        Pin<Box<dyn Stream<Item = Result<StreamFileChunk, Status>> + Send + 'static>>;
     async fn watch(
         &self,
         request: Request<WatchRequest>,
@@ -2501,6 +2509,100 @@ impl Ferrent for FerrentService {
             },
         );
         Ok(Response::new(Box::pin(torrents.merge(configs))))
+    }
+
+    async fn stream_file(
+        &self,
+        request: Request<StreamFileRequest>,
+    ) -> Result<Response<Self::StreamFileStream>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let request = request.into_inner();
+        let (id, index) = (request.id, request.index as usize);
+        let engine = Arc::clone(&self.state.engine);
+        // Resolve the path before the stream starts, so a missing file or an
+        // out-of-range index is a plain gRPC error instead of a broken body.
+        let (path, size) = tokio::task::spawn_blocking(move || {
+            let mut engine = engine
+                .lock()
+                .map_err(|_| Status::internal("engine mutex poisoned"))?;
+            let status = engine.status(id).map_err(engine_status)?;
+            let files = engine.files(id).map_err(engine_status)?;
+            let file = files.get(index).ok_or_else(|| {
+                Status::out_of_range(format!("file index {index} is out of range"))
+            })?;
+            Ok::<_, Status>((status.save_path.join(&file.path), file.size))
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))??;
+
+        if request.offset > size {
+            return Err(Status::out_of_range(format!(
+                "offset {} is past the file size {size}",
+                request.offset
+            )));
+        }
+        // A missing payload is not an error yet: the torrent may not have the
+        // piece on disk, and the caller sees an empty body for that window.
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Response::new(Box::pin(tokio_stream::empty())));
+            }
+            Err(error) => {
+                return Err(Status::internal(format!("{}: {error}", path.display())));
+            }
+        };
+        let end = if request.length == 0 {
+            size
+        } else {
+            request.offset.saturating_add(request.length).min(size)
+        };
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            let mut file = file;
+            let mut position = request.offset;
+            while position < end {
+                let take = (end - position).min(STREAM_CHUNK) as usize;
+                let read = tokio::task::spawn_blocking(move || {
+                    let mut file = file;
+                    file.seek(std::io::SeekFrom::Start(position))?;
+                    let mut buffer = vec![0u8; take];
+                    let mut filled = 0;
+                    while filled < take {
+                        match std::io::Read::read(&mut file, &mut buffer[filled..]) {
+                            Ok(0) => break,
+                            Ok(count) => filled += count,
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    buffer.truncate(filled);
+                    Ok::<_, std::io::Error>((file, buffer))
+                })
+                .await;
+                let (returned, data) = match read {
+                    Ok(Ok(read)) => read,
+                    Ok(Err(error)) => {
+                        let _ = sender.send(Err(Status::internal(error.to_string()))).await;
+                        return;
+                    }
+                    Err(error) => {
+                        let _ = sender.send(Err(Status::internal(error.to_string()))).await;
+                        return;
+                    }
+                };
+                file = returned;
+                if data.is_empty() {
+                    // The payload is shorter than the metainfo says (still
+                    // downloading): end the window instead of sending zeros.
+                    return;
+                }
+                position += data.len() as u64;
+                if sender.send(Ok(StreamFileChunk { data })).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(ReceiverStream::new(receiver))))
     }
 }
 

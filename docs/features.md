@@ -13,6 +13,9 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
 - **Állapot:** redb store + fastresume; leállításkor a resume adatok a
   store-ba mennek, induláskor recheck nélkül állnak vissza. A store
   könyvtárazárat tart, ezért egy adatkönyvtáron egy daemon fut.
+- **Streaming:** `GET /api/torrents/{id}/stream/{file}` a gateway-n, `Range`
+  (206 + `Content-Range`); a daemon 256 KiB-os darabokban adja a fájlt, nem
+  tölti memóriába. Sequential mellett watch-while-downloading.
 - **Kicsomagolás:** `[extract]` — a befejezett zip/tar.gz archívumot a
   célmappába bontja (opcionális törléssel); traversal- és link-védelem,
   ütközésnél kihagy, hibánál csak eseményt naplóz.

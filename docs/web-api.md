@@ -55,6 +55,7 @@ a daemon tokent. TLS-t a reverse proxy ad; a gateway loopbacken figyel.
 | POST | `/api/torrents/{id}/rename-file` | `{"index":0,"name":"new.mkv"}` → `{"id","files":[…]}` |
 | POST | `/api/torrents/{id}/rename` | `{"name":"Új név"}` → `{"id","name"}`; csak a lista neve változik, a lemez nem |
 | POST | `/api/torrents/{id}/piece-boost` | `{"first":true,"last":false}` → `{"id","first_piece","last_piece"}` |
+| GET | `/api/torrents/{id}/stream/{index}` | `Range: bytes=0-1023` → `206` + `Content-Range`; range nélkül `200` |
 | POST | `/api/torrents` | hozzáadás; `201 {"id"}`; duplicate → `409 {"id","duplicate":true}` |
 | POST | `/api/torrents/{id}/pause` | `200 {"id","paused":true}` |
 | POST | `/api/torrents/{id}/resume` | `200 {"id","paused":false}` |
