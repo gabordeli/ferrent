@@ -91,6 +91,12 @@ pub(crate) mod ffi {
         portmap_error: String,
     }
 
+    struct FfiDiscovery {
+        dht: bool,
+        pex: bool,
+        lsd: bool,
+    }
+
     unsafe extern "C++" {
         include!("ferrent-engine/src/libtorrent/bridge.h");
 
@@ -163,6 +169,9 @@ pub(crate) mod ffi {
             encryption: &str,
             upnp: bool,
             natpmp: bool,
+            dht: bool,
+            pex: bool,
+            lsd: bool,
         );
         fn move_storage(self: Pin<&mut Session>, id: u64, path: &str) -> bool;
         fn remove(self: Pin<&mut Session>, id: u64, delete_files: bool) -> bool;
@@ -184,6 +193,7 @@ pub(crate) mod ffi {
         fn trackers(self: &Session, id: u64) -> Vec<FfiTracker>;
         fn force_announce(self: Pin<&mut Session>, id: u64) -> bool;
         fn network_status(self: &Session) -> FfiNetworkStatus;
+        fn discovery(self: &Session) -> FfiDiscovery;
         fn piece_map(self: &Session, id: u64) -> FfiPieceMap;
         fn poll_events(self: Pin<&mut Session>) -> Vec<FfiEvent>;
         fn request_updates(self: Pin<&mut Session>);

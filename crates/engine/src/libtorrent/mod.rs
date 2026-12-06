@@ -52,6 +52,9 @@ enum Command {
         id: TorrentId,
         reply: Sender<Result<Option<Vec<u8>>, EngineError>>,
     },
+    Discovery {
+        reply: Sender<Result<(bool, bool, bool), EngineError>>,
+    },
     Pause {
         id: TorrentId,
         reply: Sender<Result<(), EngineError>>,
@@ -252,6 +255,14 @@ impl TorrentEngine for LibtorrentEngine {
         let (reply, response) = mpsc::channel();
         self.send(Command::Metainfo { id, reply })?;
         Self::recv(response)
+    }
+
+    fn discovery(&mut self) -> (bool, bool, bool) {
+        let (reply, response) = mpsc::channel();
+        if self.send(Command::Discovery { reply }).is_err() {
+            return (true, true, true);
+        }
+        Self::recv(response).unwrap_or((true, true, true))
     }
 
     fn pause(&mut self, id: TorrentId) -> Result<(), EngineError> {
@@ -515,6 +526,9 @@ fn run_worker(
         &settings.encryption,
         settings.upnp,
         settings.natpmp,
+        settings.dht,
+        settings.pex,
+        settings.lsd,
     );
     let mut last_progress = Instant::now();
     let mut finished = std::collections::BTreeSet::new();
@@ -599,6 +613,10 @@ fn run_worker(
             Ok(Command::Metainfo { id, reply }) => {
                 let data: Vec<u8> = session.metainfo(id).into_iter().collect();
                 let _ = reply.send(Ok(if data.is_empty() { None } else { Some(data) }));
+            }
+            Ok(Command::Discovery { reply }) => {
+                let discovery = session.discovery();
+                let _ = reply.send(Ok((discovery.dht, discovery.pex, discovery.lsd)));
             }
             Ok(Command::Pause { id, reply }) => {
                 let ok = session.pin_mut().pause(id);
@@ -871,6 +889,9 @@ fn run_worker(
                     &settings.encryption,
                     settings.upnp,
                     settings.natpmp,
+                    settings.dht,
+                    settings.pex,
+                    settings.lsd,
                 );
                 let _ = reply.send(());
             }
@@ -1421,6 +1442,19 @@ mod tests {
         assert_eq!(status.state, TorrentState::Paused, "{status:?}");
         engine.remove(id, false).expect("remove");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discovery_switches_reach_the_session() {
+        let mut engine = LibtorrentEngine::new(EngineSettings {
+            dht: false,
+            pex: false,
+            lsd: false,
+            ..EngineSettings::default()
+        });
+        assert_eq!(engine.discovery(), (false, false, false));
+        engine.set_settings(EngineSettings::default());
+        assert_eq!(engine.discovery(), (true, true, true));
     }
 
     #[test]

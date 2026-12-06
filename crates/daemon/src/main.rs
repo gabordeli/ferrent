@@ -117,6 +117,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         encryption: resolved.network.encryption.clone(),
         upnp: resolved.network.upnp,
         natpmp: resolved.network.natpmp,
+        dht: resolved.network.dht,
+        pex: resolved.network.pex,
+        lsd: resolved.network.lsd,
     };
 
     // A certificate for a non-loopback bind has to name the address it serves:

@@ -103,6 +103,12 @@ pub struct NetworkConfig {
     pub upnp: bool,
     /// Same through NAT-PMP.
     pub natpmp: bool,
+    /// Announce to the DHT swarm.
+    pub dht: bool,
+    /// Exchange peers between connected clients (PEX).
+    pub pex: bool,
+    /// Local service discovery on the LAN.
+    pub lsd: bool,
     /// IP blocklist sources: local paths or http(s) URLs (eMule/PeerGuardian
     /// text or CIDR lines).
     pub blocklist: Vec<String>,
@@ -128,6 +134,9 @@ impl Default for NetworkConfig {
             encryption: String::new(),
             upnp: true,
             natpmp: true,
+            dht: true,
+            pex: true,
+            lsd: true,
             blocklist: Vec::new(),
             blocklist_refresh_hours: 24,
         }
@@ -1063,6 +1072,15 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn discovery_switches_default_to_on_and_parse_off() {
+        let on = FileConfig::parse("").expect("empty config");
+        assert!(on.network.dht && on.network.pex && on.network.lsd);
+        let off = FileConfig::parse("[network]\ndht = false\npex = false\nlsd = false\n")
+            .expect("discovery off");
+        assert!(!off.network.dht && !off.network.pex && !off.network.lsd);
     }
 
     #[test]

@@ -369,6 +369,9 @@ fn session_settings(
         encryption: config.network.encryption.clone(),
         upnp: config.network.upnp,
         natpmp: config.network.natpmp,
+        dht: config.network.dht,
+        pex: config.network.pex,
+        lsd: config.network.lsd,
     }
 }
 
@@ -403,6 +406,19 @@ mod tests {
         DateTime::parse_from_rfc3339(text)
             .expect("timestamp")
             .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn session_settings_carry_the_discovery_switches() {
+        let file = crate::config::FileConfig::parse("[network]\ndht = false\npex = false\n")
+            .expect("config");
+        let resolved = file
+            .resolve(&std::collections::BTreeMap::new())
+            .expect("resolve");
+        let settings = session_settings(&resolved, None);
+        assert!(!settings.dht);
+        assert!(!settings.pex);
+        assert!(settings.lsd);
     }
 
     #[test]

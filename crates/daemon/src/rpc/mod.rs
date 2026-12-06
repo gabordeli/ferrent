@@ -2179,6 +2179,9 @@ impl Ferrent for FerrentService {
             encryption: resolved.network.encryption.clone(),
             upnp: resolved.network.upnp,
             natpmp: resolved.network.natpmp,
+            dht: resolved.network.dht,
+            pex: resolved.network.pex,
+            lsd: resolved.network.lsd,
         };
         self.with_engine(move |engine| {
             engine.set_settings(settings);

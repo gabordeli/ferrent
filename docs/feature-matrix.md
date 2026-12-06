@@ -30,10 +30,10 @@ külön: [docs/platform-support.md](platform-support.md).
 | Console UI | ✅ | `ferrent-cli` (JSON kimenet, lapozás, minden RPC lefedve) |
 | GTK+ UI | ✅ | natív `iced` GUI (nem GTK, de desktop kliens) |
 | BitTorrent Protocol Encryption | ✅ | `[network] encryption` = enabled/forced/disabled (M10-T1) |
-| Mainline DHT | 🟡 | default be; nincs config/UI kapcsoló (a `settings_pack` nem állítja) |
-| Local Peer Discovery (LSD) | 🟡 | default be; nincs config/UI kapcsoló |
+| Mainline DHT | ✅ | `[network] dht` (default: be) → `settings_pack::enable_dht`; privát torrentre nem hat |
+| Local Peer Discovery (LSD) | ✅ | `[network] lsd` (default: be) → `enable_lsd`; privát torrentre nem hat |
 | FAST protocol extension | 🟡 | default be; nincs config/UI kapcsoló |
-| µTorrent Peer Exchange (PEX) | 🟡 | default be; nincs config/UI kapcsoló |
+| µTorrent Peer Exchange (PEX) | ✅ | `[network] pex` (default: be) → torrentenkénti `disable_pex` flag |
 | UPnP és NAT-PMP | ✅ | `[network] upnp/natpmp` (default: be); a port-mapping állapota nem látszik |
 | Proxy support | ✅ | `[network]` HTTP/SOCKS5 (+ jelszavas), peer-proxy is (M10-T1) |
 | Web seed | ✅ | metainfóból, libtorrent; a Trackers fülön szerkeszthető, CLI `webseeds` (M12-T2) |

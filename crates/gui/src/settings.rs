@@ -188,6 +188,9 @@ pub struct ConfigForm {
     pub proxy_peer_connections: bool,
     pub upnp: bool,
     pub natpmp: bool,
+    pub dht: bool,
+    pub pex: bool,
+    pub lsd: bool,
     pub random_port: bool,
 }
 
@@ -197,6 +200,9 @@ pub enum NetworkFlag {
     ProxyPeerConnections,
     Upnp,
     Natpmp,
+    Dht,
+    Pex,
+    Lsd,
     RandomPort,
 }
 
@@ -207,6 +213,9 @@ impl NetworkFlag {
             Self::ProxyPeerConnections => crate::i18n::t("Proxy peer connections"),
             Self::Upnp => crate::i18n::t("UPnP port mapping"),
             Self::Natpmp => crate::i18n::t("NAT-PMP port mapping"),
+            Self::Dht => crate::i18n::t("DHT (public swarm)"),
+            Self::Pex => crate::i18n::t("Peer exchange (PEX)"),
+            Self::Lsd => crate::i18n::t("Local service discovery (LSD)"),
             Self::RandomPort => crate::i18n::t("Random incoming port on each start"),
         }
     }
@@ -237,6 +246,9 @@ impl Default for ConfigForm {
             proxy_peer_connections: false,
             upnp: true,
             natpmp: true,
+            dht: true,
+            pex: true,
+            lsd: true,
             random_port: false,
         }
     }
@@ -301,6 +313,9 @@ impl ConfigForm {
             proxy_peer_connections: flag("network", "proxy_peer_connections", false),
             upnp: flag("network", "upnp", true),
             natpmp: flag("network", "natpmp", true),
+            dht: flag("network", "dht", true),
+            pex: flag("network", "pex", true),
+            lsd: flag("network", "lsd", true),
             random_port: flag("network", "random_port", false),
         })
     }
@@ -357,6 +372,9 @@ impl ConfigForm {
             NetworkFlag::ProxyPeerConnections => self.proxy_peer_connections,
             NetworkFlag::Upnp => self.upnp,
             NetworkFlag::Natpmp => self.natpmp,
+            NetworkFlag::Dht => self.dht,
+            NetworkFlag::Pex => self.pex,
+            NetworkFlag::Lsd => self.lsd,
             NetworkFlag::RandomPort => self.random_port,
         }
     }
@@ -367,6 +385,9 @@ impl ConfigForm {
             NetworkFlag::ProxyPeerConnections => self.proxy_peer_connections = value,
             NetworkFlag::Upnp => self.upnp = value,
             NetworkFlag::Natpmp => self.natpmp = value,
+            NetworkFlag::Dht => self.dht = value,
+            NetworkFlag::Pex => self.pex = value,
+            NetworkFlag::Lsd => self.lsd = value,
             NetworkFlag::RandomPort => self.random_port = value,
         }
     }
@@ -501,6 +522,9 @@ impl ConfigForm {
         );
         set_bool(&mut doc, "network", "upnp", self.upnp);
         set_bool(&mut doc, "network", "natpmp", self.natpmp);
+        set_bool(&mut doc, "network", "dht", self.dht);
+        set_bool(&mut doc, "network", "pex", self.pex);
+        set_bool(&mut doc, "network", "lsd", self.lsd);
         set_bool(&mut doc, "network", "random_port", self.random_port);
 
         Ok(doc.to_string())
@@ -3191,6 +3215,24 @@ mod tests {
                 .expect("reparse")
                 .add_paused
         );
+    }
+
+    #[test]
+    fn discovery_flags_round_trip_and_off_is_rendered() {
+        let mut form = ConfigForm::default();
+        assert!(form.network_flag(NetworkFlag::Dht));
+        assert!(form.network_flag(NetworkFlag::Pex));
+        assert!(form.network_flag(NetworkFlag::Lsd));
+
+        form.set_network_flag(NetworkFlag::Dht, false);
+        form.set_network_flag(NetworkFlag::Pex, false);
+        let rendered = form.render("").expect("render");
+        assert!(rendered.contains("dht = false"), "{rendered}");
+        assert!(rendered.contains("pex = false"), "{rendered}");
+        assert!(!rendered.contains("lsd = false"), "{rendered}");
+
+        let parsed = ConfigForm::from_toml(&rendered).expect("reparse");
+        assert!(!parsed.dht && !parsed.pex && parsed.lsd);
     }
 
     #[test]

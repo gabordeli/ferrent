@@ -133,6 +133,8 @@ struct Session::Impl {
     PortMapping portmap;
     std::vector<std::string> default_trackers;
     bool seed_mode;
+    /// Peer exchange is a per-torrent flag, so the add needs the current value.
+    bool pex = true;
     uint64_t next_id = 1;
     std::string last_error;
 
@@ -337,6 +339,9 @@ FfiAddResult Session::add_impl(std::optional<uint64_t> requested_id,
     if (impl_->seed_mode) {
         params.flags |= lt::torrent_flags::seed_mode;
     }
+    if (!impl_->pex) {
+        params.flags |= lt::torrent_flags::disable_pex;
+    }
 
     auto handle = impl_->session.add_torrent(params, ec);
     if (ec) {
@@ -465,7 +470,8 @@ void Session::set_default_trackers(rust::Str trackers) {
 void Session::set_network_settings(rust::Str proxy_type, rust::Str proxy_host,
                                    uint16_t proxy_port, rust::Str proxy_username,
                                    rust::Str proxy_password, bool proxy_peer_connections,
-                                   rust::Str encryption, bool upnp, bool natpmp) {
+                                   rust::Str encryption, bool upnp, bool natpmp, bool dht,
+                                   bool pex, bool lsd) {
     lt::settings_pack pack;
     auto const kind = static_cast<std::string>(proxy_type);
     int type = lt::settings_pack::none;
@@ -497,6 +503,11 @@ void Session::set_network_settings(rust::Str proxy_type, rust::Str proxy_host,
 
     pack.set_bool(lt::settings_pack::enable_upnp, upnp);
     pack.set_bool(lt::settings_pack::enable_natpmp, natpmp);
+    pack.set_bool(lt::settings_pack::enable_dht, dht);
+    pack.set_bool(lt::settings_pack::enable_lsd, lsd);
+    // libtorrent refuses DHT and LSD for private torrents on its own; the
+    // switches only affect the public swarm.
+    impl_->pex = pex;
     impl_->session.apply_settings(pack);
 }
 
@@ -527,6 +538,12 @@ bool Session::move_storage(uint64_t id, rust::Str path) {
     impl_->moving.insert(id);
     it->second.move_storage(static_cast<std::string>(path));
     return true;
+}
+
+FfiDiscovery Session::discovery() const {
+    auto const pack = impl_->session.get_settings();
+    return FfiDiscovery{pack.get_bool(lt::settings_pack::enable_dht), impl_->pex,
+                        pack.get_bool(lt::settings_pack::enable_lsd)};
 }
 
 bool Session::remove(uint64_t id, bool delete_files) {

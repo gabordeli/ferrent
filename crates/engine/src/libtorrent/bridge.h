@@ -15,6 +15,7 @@ struct FfiTracker;
 struct FfiCreateResult;
 struct FfiNetworkStatus;
 struct FfiPieceMap;
+struct FfiDiscovery;
 
 class Session {
   public:
@@ -53,7 +54,8 @@ class Session {
     void set_network_settings(rust::Str proxy_type, rust::Str proxy_host,
                               uint16_t proxy_port, rust::Str proxy_username,
                               rust::Str proxy_password, bool proxy_peer_connections,
-                              rust::Str encryption, bool upnp, bool natpmp);
+                              rust::Str encryption, bool upnp, bool natpmp, bool dht, bool pex,
+                              bool lsd);
     bool move_storage(uint64_t id, rust::Str path);
     bool remove(uint64_t id, bool delete_files);
     bool move_in_queue(uint64_t id, bool up);
@@ -77,6 +79,8 @@ class Session {
     bool force_announce(uint64_t id);
     /// The port the session really listens on and whether a peer ever dialled in.
     FfiNetworkStatus network_status() const;
+    /// The three discovery switches as the session really applies them.
+    FfiDiscovery discovery() const;
     FfiPieceMap piece_map(uint64_t id) const;
     rust::Vec<FfiStatus> list() const;
     rust::Vec<FfiEvent> poll_events();

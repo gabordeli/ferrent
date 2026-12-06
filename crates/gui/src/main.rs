@@ -4343,6 +4343,27 @@ impl App {
             .on_toggle(|value| Message::SettingsNetworkFlag(settings::NetworkFlag::Natpmp, value))
             .size(12)
             .text_size(12),
+            checkbox(
+                settings::NetworkFlag::Dht.label(),
+                form.network_flag(settings::NetworkFlag::Dht),
+            )
+            .on_toggle(|value| Message::SettingsNetworkFlag(settings::NetworkFlag::Dht, value))
+            .size(12)
+            .text_size(12),
+            checkbox(
+                settings::NetworkFlag::Pex.label(),
+                form.network_flag(settings::NetworkFlag::Pex),
+            )
+            .on_toggle(|value| Message::SettingsNetworkFlag(settings::NetworkFlag::Pex, value))
+            .size(12)
+            .text_size(12),
+            checkbox(
+                settings::NetworkFlag::Lsd.label(),
+                form.network_flag(settings::NetworkFlag::Lsd),
+            )
+            .on_toggle(|value| Message::SettingsNetworkFlag(settings::NetworkFlag::Lsd, value))
+            .size(12)
+            .text_size(12),
             row![
                 text(i18n::t_fmt(
                     "Blocklist: {} ranges",

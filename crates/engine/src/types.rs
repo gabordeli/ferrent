@@ -133,6 +133,12 @@ pub struct EngineSettings {
     pub encryption: String,
     pub upnp: bool,
     pub natpmp: bool,
+    /// Announce to the DHT swarm (libtorrent `enable_dht`).
+    pub dht: bool,
+    /// Peer exchange between connected clients (`disable_pex` inverted).
+    pub pex: bool,
+    /// Local service discovery (libtorrent `enable_lsd`).
+    pub lsd: bool,
 }
 
 impl Default for EngineSettings {
@@ -157,6 +163,9 @@ impl Default for EngineSettings {
             // libtorrent enables both by default; keep that unless configured.
             upnp: true,
             natpmp: true,
+            dht: true,
+            pex: true,
+            lsd: true,
         }
     }
 }

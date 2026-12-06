@@ -204,6 +204,13 @@ pub trait TorrentEngine: Send + 'static {
         NetworkStatus::default()
     }
 
+    /// The DHT, PEX and LSD switches the session is actually running with.
+    ///
+    /// Engines that do not model them report the libtorrent defaults.
+    fn discovery(&mut self) -> (bool, bool, bool) {
+        (true, true, true)
+    }
+
     /// Returns the current engine settings.
     fn settings(&self) -> EngineSettings;
 

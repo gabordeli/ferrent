@@ -41,6 +41,11 @@ token_file = "/etc/ferrent/token"
 # encryption = "enabled"
 # upnp = true
 # natpmp = true
+# Peer discovery: DHT and LSD are session-wide, PEX is per torrent. Private
+# torrents never use DHT or LSD, whatever these say.
+# dht = true
+# pex = true
+# lsd = true
 
 # Optional Prometheus endpoint (M8-T4). Off by default; a token requires
 # `Authorization: Bearer <token>` on every scrape.
