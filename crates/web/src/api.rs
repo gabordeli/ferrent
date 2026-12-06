@@ -23,10 +23,10 @@ use ferrent_protocol::v1::{
     GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, Label, ListLabelsRequest,
     ListTorrentsRequest, MoveTorrentRequest, PauseTorrentRequest, QueueDirection,
     RecheckTorrentRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
-    RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest, SetConfigRequest,
-    SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
-    SetTorrentLimitsRequest, SetWebSeedsRequest, SortField, StreamFileRequest, Torrent,
-    TorrentState,
+    RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest, SearchTorrentsRequest,
+    SetConfigRequest, SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest,
+    SetTorrentLabelRequest, SetTorrentLimitsRequest, SetWebSeedsRequest, SortField,
+    StreamFileRequest, Torrent, TorrentState,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -160,6 +160,14 @@ pub async fn status(
     .into_response())
 }
 
+/// Query of the indexer search.
+#[derive(Debug, Default, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub q: String,
+    pub limit: Option<u32>,
+}
+
 /// Query of the torrent list.
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
@@ -231,6 +239,50 @@ pub async fn list(
     Ok(Json(json!({
         "torrents": torrents,
         "total": response.total,
+        "limit": limit,
+    }))
+    .into_response())
+}
+
+/// `GET /api/search?q=...`
+///
+/// The providers live in the daemon, so the gateway only validates the query
+/// and lets the daemon's cap apply.
+pub async fn search(
+    State(state): State<Arc<AppState>>,
+    session: Session,
+    Query(query): Query<SearchQuery>,
+) -> Result<Response, ApiError> {
+    let text = query.q.trim().to_owned();
+    if text.is_empty() {
+        return Err(ApiError::bad("the query must not be empty"));
+    }
+    let limit = query.limit.unwrap_or(10).clamp(1, 20);
+    let mut client = client(&state, &session)?;
+    let response = client
+        .search_torrents(SearchTorrentsRequest { query: text, limit })
+        .await
+        .map_err(grpc)?
+        .into_inner();
+    let hits: Vec<Value> = response
+        .hits
+        .iter()
+        .map(|hit| {
+            json!({
+                "provider": hit.provider,
+                "title": hit.title,
+                "size_bytes": hit.size_bytes,
+                "seeds": hit.seeds,
+                "peers": hit.peers,
+                "magnet": hit.magnet,
+                "torrent_url": hit.torrent_url,
+                "details_url": hit.details_url,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "hits": hits,
+        "errors": response.errors,
         "limit": limit,
     }))
     .into_response())
@@ -631,6 +683,9 @@ pub struct AddBody {
     /// Base64 encoded `.torrent` bytes.
     #[serde(default)]
     pub metainfo: String,
+    /// A `.torrent` the daemon downloads itself (a search hit).
+    #[serde(default)]
+    pub torrent_url: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -659,8 +714,10 @@ pub async fn add(
             .decode(body.metainfo.trim())
             .map_err(|error| ApiError::bad(format!("metainfo is not base64: {error}")))?
     };
-    if metainfo.is_empty() && body.magnet.trim().is_empty() {
-        return Err(ApiError::bad("either metainfo or magnet is required"));
+    if metainfo.is_empty() && body.magnet.trim().is_empty() && body.torrent_url.trim().is_empty() {
+        return Err(ApiError::bad(
+            "either metainfo, magnet or torrent_url is required",
+        ));
     }
     let mut client = client(&state, &session)?;
     let response = client
@@ -673,7 +730,7 @@ pub async fn add(
             magnet: body.magnet,
             sequential: body.sequential.unwrap_or(false),
             resume_data: Vec::new(),
-            torrent_url: String::new(),
+            torrent_url: body.torrent_url,
         })
         .await
         .map_err(grpc)?

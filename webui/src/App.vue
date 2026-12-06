@@ -23,6 +23,7 @@ import type {
 } from "./types";
 import AddDialog from "./components/AddDialog.vue";
 import ImportSheet from "./components/ImportSheet.vue";
+import SearchSheet from "./components/SearchSheet.vue";
 import FilterBar from "./components/FilterBar.vue";
 import InstallHint from "./components/InstallHint.vue";
 import LabelsSheet from "./components/LabelsSheet.vue";
@@ -39,6 +40,7 @@ const SEARCH_DEBOUNCE = 300;
 
 const authed = ref(false);
 const importOpen = ref(false);
+const searchOpen = ref(false);
 const session = ref<Session | null>(null);
 // The published release, when it is ahead of the daemon.
 const published = ref<api.PublishedRelease | null>(null);
@@ -401,6 +403,11 @@ function onDetailRemoved(id: string): void {
 
 function onAdded(): void {
   resetList();
+}
+
+function onSearchAdded(name: string): void {
+  resetList();
+  showToast(t("search.addedToast", { name }));
 }
 
 function onImported(payload: { added: number; labels: number }): void {
@@ -846,6 +853,14 @@ onBeforeUnmount(() => {
         +
       </button>
       <button
+        class="icon-button"
+        :aria-label="t('search.title')"
+        :title="t('search.title')"
+        @click="searchOpen = true"
+      >
+        ⌕
+      </button>
+      <button
         v-if="canWrite"
         class="icon-button"
         :aria-label="t('import.title')"
@@ -993,6 +1008,13 @@ onBeforeUnmount(() => {
       v-if="importOpen"
       @close="importOpen = false"
       @done="onImported"
+    />
+
+    <SearchSheet
+      v-if="searchOpen"
+      :can-write="canWrite"
+      @close="searchOpen = false"
+      @added="onSearchAdded"
     />
 
     <AddDialog

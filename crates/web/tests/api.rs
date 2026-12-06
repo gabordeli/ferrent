@@ -539,3 +539,20 @@ async fn push_subscriptions_roundtrip_and_a_disabled_gateway() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn an_empty_search_query_is_rejected() {
+    let daemon = start_daemon().await;
+    let web = start_web(&daemon, false).await;
+
+    // An empty query must not fan out into the providers.
+    let (status, body) = call(&web, "GET", "/api/search?q=", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("must not be empty"),
+        "{body}"
+    );
+}

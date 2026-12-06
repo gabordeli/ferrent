@@ -18,6 +18,7 @@ use ferrent_gui::i18n;
 use ferrent_gui::icons::{self, glyph};
 use ferrent_gui::import;
 use ferrent_gui::instance;
+use ferrent_gui::search::{self, Hit, SearchState};
 use ferrent_gui::settings::{
     self, ConfigField, DigestField, DiskRow, HookEvent, HookField, LabelField, RssField,
     SchedulerLevel, Settings, StorageField, SuccessAction, Tab, UserField, WatchField,
@@ -412,6 +413,15 @@ enum Message {
         fingerprint: String,
         result: Result<ServerStatus, String>,
     },
+    OpenIndexerSearch,
+    SearchQuery(String),
+    SearchSubmit,
+    SearchDone(Result<(Vec<Hit>, Vec<String>), String>),
+    SearchAdd(usize),
+    SearchAdded {
+        index: usize,
+        result: Result<u64, String>,
+    },
     KeyPressed(Key, Modifiers),
     KeyReleased(Key, Modifiers),
     ToggleSidebar,
@@ -468,6 +478,7 @@ enum Modal {
     Rename,
     RenameTorrent,
     RssRules,
+    Search,
 }
 
 impl Modal {
@@ -481,6 +492,7 @@ impl Modal {
             Self::Rename => i18n::t("Rename file"),
             Self::RenameTorrent => i18n::t("Rename torrent"),
             Self::RssRules => i18n::t("RSS rules"),
+            Self::Search => i18n::t("Search torrents"),
         }
     }
 
@@ -494,6 +506,7 @@ impl Modal {
             Self::Rename => (560.0, 480.0),
             Self::RenameTorrent => (460.0, 190.0),
             Self::RssRules => (760.0, 560.0),
+            Self::Search => (760.0, 620.0),
         }
     }
 }
@@ -510,6 +523,7 @@ struct App {
     state: ConnectionState,
     view: View,
     import: import::ImportState,
+    search: SearchState,
     pending: Option<PendingPin>,
     generation: u64,
     last_config: Option<ServerConfig>,
@@ -640,6 +654,7 @@ impl Default for App {
             state: ConnectionState::Idle,
             view: View::Torrents,
             import: import::ImportState::new(),
+            search: SearchState::default(),
             pending: None,
             generation: 0,
             last_config: None,
@@ -2293,6 +2308,15 @@ impl App {
                 fingerprint,
                 result,
             } => self.server_tested(profile, fingerprint, result),
+            Message::OpenIndexerSearch => self.open_search(),
+            Message::SearchQuery(value) => {
+                self.search.query = value;
+                Task::none()
+            }
+            Message::SearchSubmit => self.run_search(),
+            Message::SearchDone(result) => self.search_done(result),
+            Message::SearchAdd(index) => self.add_search_hit(index),
+            Message::SearchAdded { index, result } => self.search_added(index, result),
             Message::KeyPressed(key, modifiers) => self.key_pressed(key, modifiers),
             Message::KeyReleased(key, modifiers) => {
                 self.modifiers = modifiers;
@@ -3745,6 +3769,7 @@ impl App {
             Modal::Rename => (self.rename_view(), modal.size()),
             Modal::RenameTorrent => (self.rename_torrent_view(), modal.size()),
             Modal::RssRules => (self.rss_rules_view(), modal.size()),
+            Modal::Search => (self.search_view(), modal.size()),
         };
         let overlay = self.modal_overlay(panel, size);
         iced::widget::stack![base, overlay].into()
@@ -3769,6 +3794,75 @@ impl App {
         };
         self.fields = Fields::from_profile(&profile);
         self.start_profile_connection(profile)
+    }
+
+    fn open_search(&mut self) -> Task<Message> {
+        self.open_modal(Modal::Search);
+        Task::none()
+    }
+
+    fn run_search(&mut self) -> Task<Message> {
+        let query = self.search.query.trim().to_owned();
+        if query.is_empty() {
+            self.search.message = i18n::t("Type something to search for").to_owned();
+            return Task::none();
+        }
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        self.search.reset();
+        self.search.busy = true;
+        Task::perform(
+            async move { search::run(&client, query).await },
+            Message::SearchDone,
+        )
+    }
+
+    fn search_done(&mut self, result: Result<(Vec<Hit>, Vec<String>), String>) -> Task<Message> {
+        self.search.busy = false;
+        match result {
+            Ok((hits, errors)) => {
+                self.search.hits = hits;
+                self.search.errors = errors;
+            }
+            Err(error) => self.search.message = error,
+        }
+        Task::none()
+    }
+
+    fn add_search_hit(&mut self, index: usize) -> Task<Message> {
+        let Some(hit) = self.search.hits.get(index).cloned() else {
+            return Task::none();
+        };
+        if !hit.addable() {
+            self.search.message = i18n::t("This hit has no source to add").to_owned();
+            return Task::none();
+        }
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        self.search.busy = true;
+        Task::perform(
+            async move { search::add(&client, &hit).await },
+            move |result| Message::SearchAdded { index, result },
+        )
+    }
+
+    fn search_added(&mut self, index: usize, result: Result<u64, String>) -> Task<Message> {
+        self.search.busy = false;
+        match result {
+            Ok(id) => {
+                if !self.search.added.contains(&index) {
+                    self.search.added.push(index);
+                }
+                self.search.message = format!("{} #{id}", i18n::t("Queued"));
+                self.refresh_page()
+            }
+            Err(error) => {
+                self.search.message = error;
+                Task::none()
+            }
+        }
     }
 
     fn open_modal(&mut self, modal: Modal) {
@@ -6033,6 +6127,85 @@ impl App {
         editor.padding([0, 10]).max_width(560.0).into()
     }
 
+    fn search_view(&self) -> Element<'_, Message> {
+        let state = &self.search;
+        let dim = theme::text_muted();
+        let mut column = column![
+            text(i18n::t("Search the indexers the daemon knows"))
+                .size(12)
+                .color(dim),
+            row![
+                text_input(i18n::t("Search text"), &state.query)
+                    .on_input(Message::SearchQuery)
+                    .on_submit(Message::SearchSubmit)
+                    .padding(8)
+                    .size(12)
+                    .width(Length::Fill),
+                button(text(i18n::t("Search")).size(12))
+                    .on_press_maybe((!state.busy).then_some(Message::SearchSubmit))
+                    .padding([6, 12]),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(10);
+
+        if !state.message.is_empty() {
+            column = column.push(text(&state.message).size(11).color(theme::error()));
+        }
+        for note in &state.errors {
+            let line = format!("{}: {note}", i18n::t("Provider failed"));
+            column = column.push(text(line).size(11).color(theme::queued()));
+        }
+        if state.busy {
+            column = column.push(text(i18n::t("Searching...")).size(11).color(dim));
+        }
+        if state.hits.is_empty() {
+            column = column.push(text(i18n::t("No hits yet")).size(11).color(dim));
+            return column.into();
+        }
+
+        let mut list = column![].spacing(6);
+        for (index, hit) in state.hits.iter().enumerate() {
+            let added = state.added.contains(&index);
+            let label = if added {
+                i18n::t("Added")
+            } else {
+                i18n::t("Add")
+            };
+            let action = (!added && !state.busy).then_some(Message::SearchAdd(index));
+            list = list.push(
+                container(
+                    row![
+                        column![
+                            text(&hit.title).size(12),
+                            text(hit.meta()).size(10).color(dim),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(text(label).size(11))
+                            .on_press_maybe(action)
+                            .padding([4, 10]),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                )
+                .padding(8)
+                .style(|_theme: &iced::Theme| container::Style {
+                    background: Some(theme::surface().into()),
+                    border: iced::Border {
+                        color: theme::border(),
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..container::Style::default()
+                }),
+            );
+        }
+        column = column.push(scrollable(list).height(Length::Fill));
+        column.into()
+    }
+
     fn rss_rules_view(&self) -> Element<'_, Message> {
         let settings = &self.settings;
         let dim = theme::text_muted();
@@ -7984,6 +8157,12 @@ impl App {
                 glyph::SEARCH,
                 i18n::t("Search"),
                 Message::ToggleSearch,
+                true
+            ),
+            toolbar_icon(
+                glyph::GLOBE,
+                i18n::t("Search indexers"),
+                Message::OpenIndexerSearch,
                 true
             ),
             toolbar_icon(

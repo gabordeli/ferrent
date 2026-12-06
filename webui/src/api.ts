@@ -20,6 +20,8 @@ import type {
   LoginResult,
   PeerInfo,
   QueueSettings,
+  SearchHit,
+  SearchResult,
   Session,
   Torrent,
   TorrentDetail,
@@ -427,6 +429,23 @@ export async function bulkAction(payload: BulkActionPayload): Promise<BulkResult
 
 export function getTorrent(id: string): Promise<TorrentDetail> {
   return request<FerrentTorrent>(`/api/torrents/${encodeURIComponent(id)}`).then(detailOf);
+}
+
+export function searchIndexers(q: string, limit = 10): Promise<SearchResult> {
+  const params = new URLSearchParams({ q, limit: String(limit) });
+  return request<SearchResult>(`/api/search?${params}`, { method: "GET" });
+}
+
+/// Adds a search hit; a magnet goes as-is, otherwise the daemon downloads the
+/// .torrent the indexer pointed at.
+export function addSearchHit(hit: SearchHit): Promise<{ id: string }> {
+  const body = hit.magnet
+    ? { magnet: hit.magnet, name: hit.title }
+    : { torrent_url: hit.torrent_url, name: hit.title };
+  return request<{ id: number }>("/api/torrents", {
+    method: "POST",
+    body: JSON.stringify(body),
+  }).then((result) => ({ id: String(result.id) }));
 }
 
 export interface ImportBody {

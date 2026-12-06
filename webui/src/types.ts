@@ -286,3 +286,21 @@ export interface GatePayload {
   username?: string;
   password?: string;
 }
+
+/// One indexer hit; either a magnet or a .torrent URL the daemon fetches.
+export interface SearchHit {
+  provider: string;
+  title: string;
+  size_bytes: number;
+  seeds: number;
+  peers: number;
+  magnet: string;
+  torrent_url: string;
+  details_url: string;
+}
+
+export interface SearchResult {
+  hits: SearchHit[];
+  errors: string[];
+  limit: number;
+}

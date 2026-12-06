@@ -138,6 +138,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/torrents/{id}/relocate", post(api::relocate_torrent))
         .route("/api/import/preview", post(api::import_preview))
         .route("/api/import/state", post(api::import_state))
+        .route("/api/search", get(api::search))
         .route("/api/release", get(api::release_info))
         .route("/api/torrents/{id}/peers", get(api::peers))
         .route(
