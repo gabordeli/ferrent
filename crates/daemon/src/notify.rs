@@ -289,6 +289,57 @@ impl Delivery {
         body
     }
 
+    /// HTML body of the e-mail delivery.
+    ///
+    /// Inline styles and a table layout only: mail clients strip stylesheets
+    /// and ignore most modern CSS, so the card has to stand on its own.
+    #[must_use]
+    pub fn email_html(&self) -> String {
+        let accent = match self.event {
+            EventKind::Finished => "#16a34a",
+            EventKind::Error => "#dc2626",
+            _ => "#64748b",
+        };
+        let title = match self.event {
+            EventKind::Finished => "Torrent finished",
+            EventKind::Error => "Torrent failed",
+            _ => "Torrent event",
+        };
+        let mut rows = String::new();
+        if !self.label.is_empty() {
+            rows.push_str(&meta_row("Label", &self.label));
+        }
+        if !self.infohash.is_empty() {
+            rows.push_str(&meta_row("Info hash", &self.infohash));
+        }
+        rows.push_str(&meta_row("Torrent id", &self.torrent_id.to_string()));
+        format!(
+            r#"<div style="background:#f2f5f9;padding:24px">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">
+    <div style="background:#0d1b2a;padding:18px 24px">
+      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        <td width="40" height="40" align="center" style="background:#8ee7ff;border-radius:10px;color:#0d1b2a;font:700 24px/40px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">F</td>
+        <td style="padding-left:12px;color:#8ee7ff;font:600 12px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;letter-spacing:0.14em">FERRENT</td>
+      </tr></table>
+    </div>
+    <div style="padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+      <div style="display:inline-block;background:{accent};color:#ffffff;font-size:11px;font-weight:600;letter-spacing:0.06em;padding:4px 10px;border-radius:999px">{event}</div>
+      <h1 style="margin:14px 0 4px;font-size:20px;line-height:1.3;color:#0d1b2a">{title}</h1>
+      <p style="margin:0 0 18px;font-size:15px;line-height:1.4;color:#334155">{name}</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px;color:#475569">{rows}</table>
+    </div>
+    <div style="padding:14px 24px;border-top:1px solid #eef1f5;color:#7b8a9e;font-size:12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+      Ferrent \u00b7 notification
+    </div>
+  </div>
+</div>"#,
+            event = self.event.as_str(),
+            title = title,
+            name = escape_html(&self.name),
+            rows = rows,
+        )
+    }
+
     /// The Telegram message for one delivery.
     #[must_use]
     pub fn telegram_text(&self) -> String {
@@ -389,10 +440,13 @@ pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) 
             Err(error) => return SendOutcome::failed(None, format!("to {address}: {error}")),
         }
     }
-    // `text` carries the Telegram digest markup; e-mail sends its own body.
+    // `text` carries the Telegram digest markup; e-mail sends its own parts.
     let _ = text;
-    let body = delivery.email_body();
-    let email = match builder.body(body) {
+    use lettre::message::MultiPart;
+    // No image part: a shared mailbox provider rejects the attachment shape as
+    // spam, and the brand mark is drawn in the HTML card instead.
+    let message = MultiPart::alternative_plain_html(delivery.email_body(), delivery.email_html());
+    let email = match builder.multipart(message) {
         Ok(email) => email,
         Err(error) => return SendOutcome::failed(None, error.to_string()),
     };
@@ -957,6 +1011,15 @@ pub fn escape_html(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// One label/value row of the e-mail card.
+fn meta_row(label: &str, value: &str) -> String {
+    format!(
+        r#"<tr><td style="padding:6px 0;color:#94a3b8;width:120px">{label}</td><td style="padding:6px 0;color:#334155">{value}</td></tr>"#,
+        label = escape_html(label),
+        value = escape_html(value),
+    )
+}
+
 /// Truncates to `max` characters (not bytes) with an ellipsis.
 #[must_use]
 pub fn truncate_chars(text: &str, max: usize) -> String {
@@ -1300,8 +1363,15 @@ mod tests {
             captured.contains("Subject: Ferrent: finished payload"),
             "{captured}"
         );
-        // Plain text: no Telegram HTML leaks into the mailbox.
-        assert!(!captured.contains("<b>"), "{captured}");
+        // The parts are quoted-printable, so a long word may carry a soft break.
+        let decoded = captured.replace("=\r\n", "").replace("=\n", "");
+        // Multipart alternative: the HTML card carries the drawn brand mark.
+        assert!(captured.contains("multipart/alternative"), "{captured}");
+        assert!(decoded.contains("FERRENT"), "{decoded}");
+        assert!(!captured.contains("multipart/related"), "{captured}");
+        // Plain text: no Telegram HTML leaks into the alternative.
+        let plain = captured.split("text/html").next().unwrap_or_default();
+        assert!(!plain.contains("<b>"), "{captured}");
         assert!(captured.contains("Event: finished"), "{captured}");
         assert!(captured.contains("Torrent: payload"), "{captured}");
     }
