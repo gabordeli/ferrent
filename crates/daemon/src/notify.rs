@@ -353,21 +353,17 @@ impl Delivery {
         rows.push_str(&meta_row("Torrent id", &self.torrent_id.to_string()));
         format!(
             r#"<div style="background:#f2f5f9;padding:24px">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">
-    <div style="background:#0d1b2a;padding:18px 24px">
-      <img src="cid:ferrent-logo" width="40" height="40" alt="Ferrent" style="display:block;border:0;border-radius:10px">
-      <div style="margin-top:10px;color:#8ee7ff;font-size:12px;letter-spacing:0.14em;font-weight:600;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">FERRENT</div>
-    </div>
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">{header}
+    <div style="padding:22px 24px 24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
       <div style="display:inline-block;background:{accent};color:#ffffff;font-size:11px;font-weight:600;letter-spacing:0.06em;padding:4px 10px;border-radius:999px">{event}</div>
       <h1 style="margin:14px 0 4px;font-size:20px;line-height:1.3;color:#0d1b2a">{title}</h1>
       <p style="margin:0 0 18px;font-size:15px;line-height:1.4;color:#334155">{name}</p>
-      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px;color:#475569">{rows}</table>
-    </div>
-    <div style="padding:14px 24px;border-top:1px solid #eef1f5;color:#7b8a9e;font-size:12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-      Ferrent \u00b7 notification
-    </div>
+      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px">{rows}</table>
+    </div>{footer}
   </div>
 </div>"#,
+            header = EMAIL_HEADER,
+            footer = email_footer("notification"),
             event = self.event.as_str(),
             title = title,
             name = escape_html(&self.name),
@@ -380,21 +376,21 @@ impl Delivery {
     pub fn email_digest_html(&self, plain: &str) -> String {
         let rows = plain
             .lines()
-            .map(|line| format!("<div style=\"padding:2px 0\">{}</div>", escape_html(line)))
+            .map(|line| {
+                format!(
+                    "<div style=\"padding:3px 0;border-bottom:1px solid #f1f4f8\">{}</div>",
+                    escape_html(line)
+                )
+            })
             .collect::<String>();
         format!(
             r#"<div style="background:#f2f5f9;padding:24px">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">
-<div style="background:#0d1b2a;padding:18px 24px">
-      <img src="cid:ferrent-logo" width="40" height="40" alt="Ferrent" style="display:block;border:0;border-radius:10px">
-      <div style="margin-top:10px;color:#8ee7ff;font-size:12px;letter-spacing:0.14em;font-weight:600;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">FERRENT</div>
-    </div>
-    <div style="padding:24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155">{rows}</div>
-    <div style="padding:14px 24px;border-top:1px solid #eef1f5;color:#7b8a9e;font-size:12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-      Ferrent · digest
-    </div>
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e8ee;border-radius:12px;overflow:hidden">{header}
+    <div style="padding:22px 24px 24px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#334155">{rows}</div>{footer}
   </div>
 </div>"#,
+            header = EMAIL_HEADER,
+            footer = email_footer("digest"),
             rows = rows,
         )
     }
@@ -1107,6 +1103,26 @@ pub fn digest_plain(group: &[Delivery]) -> String {
 /// Logo embedded in the notification e-mail (96 px, sent as a CID part).
 const EMAIL_LOGO: &[u8] = include_bytes!("../assets/ferrent-logo-96.png");
 
+/// The card header: the mark beside the wordmark under a cyan accent bar.
+const EMAIL_HEADER: &str = r#"<div style="height:4px;background:#8ee7ff"></div>
+    <div style="background:#0d1b2a;padding:16px 24px">
+      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        <td><img src="cid:ferrent-logo" width="36" height="36" alt="Ferrent" style="display:block;border:0;border-radius:9px"></td>
+        <td style="padding-left:12px;vertical-align:middle;color:#8ee7ff;font:600 13px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;letter-spacing:0.16em">FERRENT</td>
+      </tr></table>
+    </div>"#;
+
+/// The card footer with the product name and the site.
+fn email_footer(kind: &str) -> String {
+    format!(
+        r#"
+    <div style="padding:14px 24px;border-top:1px solid #eef1f5;color:#7b8a9e;font-size:12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+      Ferrent · {kind}
+      <div style="margin-top:3px;color:#a3b0c2">ferrent-torrent.org</div>
+    </div>"#
+    )
+}
+
 /// Escapes the three characters Telegram's HTML mode interprets.
 #[must_use]
 pub fn escape_html(text: &str) -> String {
@@ -1118,7 +1134,7 @@ pub fn escape_html(text: &str) -> String {
 /// One label/value row of the e-mail card.
 fn meta_row(label: &str, value: &str) -> String {
     format!(
-        r#"<tr><td style="padding:6px 0;color:#94a3b8;width:120px">{label}</td><td style="padding:6px 0;color:#334155">{value}</td></tr>"#,
+        r#"<tr><td style="padding:7px 0;border-bottom:1px solid #f1f4f8;color:#94a3b8;width:120px">{label}</td><td style="padding:7px 0;border-bottom:1px solid #f1f4f8;color:#334155">{value}</td></tr>"#,
         label = escape_html(label),
         value = escape_html(value),
     )
