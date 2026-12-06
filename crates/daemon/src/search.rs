@@ -62,7 +62,11 @@ pub struct InternetArchive;
 
 const IA_SEARCH: &str = "https://archive.org/advancedsearch.php";
 const IA_METADATA: &str = "https://archive.org/metadata";
-const IA_TIMEOUT: Duration = Duration::from_secs(8);
+/// The advanced search itself; measured 2026-12-06: it exceeds 8 s under load,
+/// and a per-request 8 s cap turned a slow answer into a failed provider.
+const IA_SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// One item's metadata; a slow item is dropped instead of holding the answer.
+const IA_METADATA_TIMEOUT: Duration = Duration::from_secs(6);
 
 impl SearchProvider for InternetArchive {
     fn name(&self) -> &str {
@@ -79,7 +83,7 @@ impl SearchProvider for InternetArchive {
             "{IA_SEARCH}?q={}&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=item_size&rows={rows}&page=1&output=json",
             encode(query)
         );
-        let response = agent()
+        let response = agent(IA_SEARCH_TIMEOUT)
             .get(&url)
             .call()
             .map_err(|error| error.to_string())?;
@@ -127,7 +131,7 @@ impl SearchProvider for InternetArchive {
 
 /// Turns one item into a hit, if it actually has a `.torrent` file.
 fn resolve(identifier: String, title: String, size: u64) -> Option<SearchHit> {
-    let response = agent()
+    let response = agent(IA_METADATA_TIMEOUT)
         .get(format!("{IA_METADATA}/{identifier}"))
         .call()
         .ok()?;
@@ -156,9 +160,9 @@ fn resolve(identifier: String, title: String, size: u64) -> Option<SearchHit> {
     })
 }
 
-fn agent() -> ureq::Agent {
+fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(IA_TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .into()
@@ -176,7 +180,10 @@ pub fn fetch_torrent(url: &str) -> Result<Vec<u8>, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("the torrent URL must be http(s)".to_owned());
     }
-    let response = agent().get(url).call().map_err(|error| error.to_string())?;
+    let response = agent(IA_SEARCH_TIMEOUT)
+        .get(url)
+        .call()
+        .map_err(|error| error.to_string())?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(format!("the indexer answered {status}"));

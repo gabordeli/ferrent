@@ -88,6 +88,21 @@ tálcán/dockban is. A kliens a saját `gui.toml`-jában tárolt szerverprofilla
 távoli daemonhoz is csatlakozhat, ezért a `ferrent` csomag nem kötelező
 mellette — a függőség csak a kényelmes egygépes telepítés miatt van.
 
+## Web gateway (opcionális)
+
+A `ferrent-web` a böngészős felület és a REST/SSE végpontok; **a csomag egyelőre
+nem szállítja**, a binárist a forrásból kell tenni (a fejlesztői telepítés a
+`/usr/local` alatt tartja). Két tennivaló van a kivitelezésnél:
+
+1. `/etc/ferrent-web/web.toml` (`0640 root:ferrent`): `listen`, a jelszó,
+   `spa_dir`, `[tls]` (a cert/key **első indításkor generálódik**), `[daemon]`
+   (`url`, `ca`, `token`).
+2. A mappa legyen a `ferrent` csoporté, `0770`: a szolgáltatás ide írja a saját
+   tanúsítványpárját; enélkül `cannot write … tls-cert.pem: Permission denied`.
+
+A unit `ProtectSystem=strict` mellett csak `/etc/ferrent-web`-et kapja írásra; a
+böngésző a gateway HTTPS-én jön be (alapból 8443), a daemon portja nem publikus.
+
 ## Verzió rögzítése, visszalépés
 
 A repó minden korábbi verziót megtart:
