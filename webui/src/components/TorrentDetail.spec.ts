@@ -550,8 +550,10 @@ describe("TorrentDetail", () => {
     expect(vi.mocked(api.getTorrentPieces)).toHaveBeenCalledWith(detail.id);
     expect(wrapper.find("canvas").exists()).toBe(true);
     expect(spy).toHaveBeenCalled();
-    expect(fillRect).toHaveBeenCalledTimes(4);
-    expect(fills).toEqual([
+    // The interval may tick more than once; the shades of the last paint are
+    // what the availability levels decide.
+    expect(fillRect.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(fills.slice(-4)).toEqual([
       "rgba(127, 137, 152, 0.18)",
       "rgba(34, 197, 94, 0.42)",
       "rgba(34, 197, 94, 0.72)",
