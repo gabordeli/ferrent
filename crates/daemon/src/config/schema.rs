@@ -457,7 +457,9 @@ impl Default for NotifySmtpConfig {
             to: Vec::new(),
             tls: "starttls".to_owned(),
             events: vec!["finished".to_owned(), "error".to_owned()],
-            timeout_ms: 10_000,
+            // A slow relay (a shared mailbox server) can take longer than a
+            // quick HTTP POST; 20 s keeps a normal handshake off the retry path.
+            timeout_ms: 20_000,
         }
     }
 }
