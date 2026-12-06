@@ -2140,17 +2140,16 @@ impl Ferrent for FerrentService {
             .await
             .map_err(Status::internal)?;
         let channels = self.state.config.resolved().map_or(0, |config| {
-            config
-                .notify
-                .webhook
-                .iter()
-                .filter(|rule| rule.enabled)
-                .count()
+            let notify = &config.notify;
+            let webhooks = notify.webhook.iter().filter(|rule| rule.enabled).count();
+            let telegram = notify.telegram.iter().filter(|rule| rule.enabled).count();
+            webhooks + telegram + usize::from(notify.smtp.enabled)
         });
         Ok(Response::new(GetNotificationStatusResponse {
             pending: status.pending,
             dead: status.dead,
             channels: u32::try_from(channels).unwrap_or(u32::MAX),
+            last_error: status.last_error,
         }))
     }
 

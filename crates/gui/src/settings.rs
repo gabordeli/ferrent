@@ -3135,7 +3135,7 @@ pub struct Settings {
     pub notify_baseline: NotifyForm,
     pub notify_selected: Option<usize>,
     pub notify_telegram: Option<usize>,
-    pub notify_status: Option<(u32, u32, u32)>,
+    pub notify_status: Option<(u32, u32, u32, String)>,
     pub storage: StorageForm,
     pub storage_baseline: StorageForm,
     pub storage_disks: Vec<DiskRow>,

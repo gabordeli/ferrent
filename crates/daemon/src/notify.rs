@@ -615,10 +615,36 @@ pub fn send_telegram(
                     retry_after,
                 };
             }
-            SendOutcome::ok(status)
+            if (200..300).contains(&status) {
+                return SendOutcome::ok(status);
+            }
+            let body = response.into_body().read_to_string().unwrap_or_default();
+            SendOutcome::failed(Some(status), telegram_error(&body))
         }
         Err(error) => SendOutcome::failed(None, error.to_string()),
     }
+}
+
+/// The API's own explanation for a rejected message.
+///
+/// Telegram answers with `{"ok":false,"error_code":400,"description":"Bad
+/// Request: chat not found"}`, and the description is the part an operator can
+/// act on; a bare 400 next to an empty error is not.
+fn telegram_error(body: &str) -> String {
+    let description = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        });
+    let text = description.unwrap_or_else(|| body.trim().to_owned());
+    let text = text.trim();
+    if text.is_empty() {
+        return "the bot API rejected the message".to_owned();
+    }
+    text.chars().take(300).collect()
 }
 
 /// HMAC-SHA256 (RFC 2104).
@@ -887,22 +913,42 @@ pub fn deliveries(store: &dyn StateStore) -> Result<Vec<Delivery>, StoreError> {
     Ok(items)
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OutboxStatus {
     pub pending: u32,
     pub dead: u32,
     pub sent: u32,
+    /// The rejection behind the newest dead delivery, empty when none failed.
+    pub last_error: String,
 }
 
 pub fn status(store: &dyn StateStore) -> Result<OutboxStatus, StoreError> {
     let mut status = OutboxStatus::default();
+    let mut newest_dead: Option<(u64, String)> = None;
     for delivery in deliveries(store)? {
         if delivery.dead {
             status.dead = status.dead.saturating_add(1);
+            let Some(error) = delivery.last_error.as_deref() else {
+                continue;
+            };
+            let channel = if delivery.smtp.is_some() {
+                "email"
+            } else if delivery.telegram.is_some() {
+                "telegram"
+            } else {
+                "webhook"
+            };
+            if newest_dead
+                .as_ref()
+                .is_none_or(|(seq, _)| delivery.seq >= *seq)
+            {
+                newest_dead = Some((delivery.seq, format!("{channel}: {error}")));
+            }
         } else {
             status.pending = status.pending.saturating_add(1);
         }
     }
+    status.last_error = newest_dead.map(|(_, error)| error).unwrap_or_default();
     Ok(status)
 }
 
@@ -1679,6 +1725,36 @@ mod tests {
             delivery.next_at, 7,
             "retry_after wins over the exponential backoff"
         );
+    }
+
+    #[test]
+    fn a_rejected_telegram_message_keeps_the_api_description() {
+        assert_eq!(
+            telegram_error(
+                r#"{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}"#
+            ),
+            "Bad Request: chat not found"
+        );
+        // A non-JSON body still says something.
+        assert_eq!(telegram_error("  <html>502</html>\n"), "<html>502</html>");
+        assert_eq!(telegram_error(""), "the bot API rejected the message");
+        // The description is bounded so a chatty relay cannot bloat the outbox.
+        let long = format!(r#"{{"description":"{}"}}"#, "x".repeat(600));
+        assert_eq!(telegram_error(&long).chars().count(), 300);
+    }
+
+    #[test]
+    fn the_status_names_the_rejection_behind_a_dead_delivery() {
+        let mut store = MemoryStore::new();
+        enqueue_at(&mut store, &event(1), "", rules(&[], &[telegram("42")]), 0).expect("queue");
+        let outcome = SendOutcome::failed(Some(400), "Bad Request: chat not found");
+        process(&mut store, 0, DigestPolicy::default(), &mut |_, _, _| {
+            outcome.clone()
+        })
+        .expect("process");
+        let report = status(&store).expect("status");
+        assert_eq!(report.dead, 1);
+        assert_eq!(report.last_error, "telegram: Bad Request: chat not found");
     }
 
     #[test]

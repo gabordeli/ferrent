@@ -2067,12 +2067,16 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                         "pending": response.pending,
                         "dead": response.dead,
                         "channels": response.channels,
+                        "last_error": response.last_error,
                     }));
                 } else {
                     println!(
                         "pending {} dead {} channels {}",
                         response.pending, response.dead, response.channels
                     );
+                    if !response.last_error.is_empty() {
+                        println!("last error: {}", response.last_error);
+                    }
                 }
             }
         },

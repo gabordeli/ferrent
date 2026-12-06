@@ -892,11 +892,12 @@ pub async fn hook_status(client: &AuthClient, limit: u32) -> Result<HookStatus, 
 }
 
 /// Notification outbox counters.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NotifyStatus {
     pub pending: u32,
     pub dead: u32,
     pub channels: u32,
+    pub last_error: String,
 }
 
 /// Fetches the notification outbox counters.
@@ -911,6 +912,7 @@ pub async fn notification_status(client: &AuthClient) -> Result<NotifyStatus, St
         pending: response.pending,
         dead: response.dead,
         channels: response.channels,
+        last_error: response.last_error,
     })
 }
 

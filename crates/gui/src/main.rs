@@ -2154,7 +2154,8 @@ impl App {
             Message::NotifyTested(result) => {
                 match result {
                     Ok(queued) => {
-                        self.settings.message = format!("Queued {queued} test delivery(ies)")
+                        self.settings.message =
+                            format!("Queued {queued} test delivery(ies) with the saved settings")
                     }
                     Err(error) => self.settings.error = Some(format!("Notification test: {error}")),
                 }
@@ -2163,8 +2164,12 @@ impl App {
             Message::NotifyStatusLoaded(result) => {
                 match result {
                     Ok(status) => {
-                        self.settings.notify_status =
-                            Some((status.pending, status.dead, status.channels));
+                        self.settings.notify_status = Some((
+                            status.pending,
+                            status.dead,
+                            status.channels,
+                            status.last_error,
+                        ));
                     }
                     Err(error) => self.settings.error = Some(format!("Notifications: {error}")),
                 }
@@ -5418,10 +5423,16 @@ impl App {
         .spacing(6)
         .max_width(560.0);
 
-        let status = settings.notify_status.map_or_else(
+        let status = settings.notify_status.as_ref().map_or_else(
             || "outbox: -".to_owned(),
-            |(pending, dead, channels)| {
-                format!("outbox: {pending} pending · {dead} dead · {channels} channel(s)")
+            |(pending, dead, channels, last_error)| {
+                let mut text =
+                    format!("outbox: {pending} pending · {dead} dead · {channels} channel(s)");
+                if !last_error.is_empty() {
+                    text.push_str(" · ");
+                    text.push_str(last_error);
+                }
+                text
             },
         );
 
