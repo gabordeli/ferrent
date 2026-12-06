@@ -106,6 +106,8 @@ service Ferrent {
   rpc GetNotificationStatus(GetNotificationStatusRequest) returns (GetNotificationStatusResponse);
   // Queues a test delivery to every enabled webhook.
   rpc SendTestNotification(SendTestNotificationRequest) returns (SendTestNotificationResponse);
+  // Drops the dead letters so a resolved failure stops showing in the status.
+  rpc ClearDeadDeliveries(ClearDeadDeliveriesRequest) returns (ClearDeadDeliveriesResponse);
   // Returns the storage payload: filesystems, zones and free space.
   rpc GetDisks(GetDisksRequest) returns (GetDisksResponse);
   // Reads another client's state directory without changing anything.
@@ -152,6 +154,13 @@ message GetNotificationStatusResponse {
 message SendTestNotificationRequest {}
 message SendTestNotificationResponse {
   uint32 queued = 1;
+}
+
+message ClearDeadDeliveriesRequest {}
+
+message ClearDeadDeliveriesResponse {
+  // How many dead letters were removed.
+  uint32 cleared = 1;
 }
 
 message GetHookStatusRequest {

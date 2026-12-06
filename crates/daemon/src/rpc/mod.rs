@@ -18,15 +18,16 @@ use ferrent_protocol::v1::ferrent_server::{Ferrent, FerrentServer};
 use ferrent_protocol::v1::watch_response::Event as WatchEvent;
 use ferrent_protocol::v1::{
     AddTorrentRequest, AddTorrentResponse, AddTrackerRequest, AddTrackerResponse, AuditEntry,
-    AuthenticateRequest, AuthenticateResponse, AutoAddDirStatus, ConfigChanged, CreateLabelRequest,
-    CreateTorrentRequest, CreateTorrentResponse, CreateUserRequest, CreateUserResponse,
-    DeleteLabelRequest, DeleteLabelResponse, DeleteUserRequest, DeleteUserResponse,
-    Disk as ProtoDisk, DiskZone as ProtoDiskZone, EventEntry, ForceAnnounceRequest,
-    ForceAnnounceResponse, GetAutoAddStatusRequest, GetAutoAddStatusResponse, GetConfigRequest,
-    GetConfigResponse, GetDisksRequest, GetDisksResponse, GetHookStatusRequest,
-    GetHookStatusResponse, GetNotificationStatusRequest, GetNotificationStatusResponse,
-    GetPieceMapRequest, GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse,
-    GetStatsRequest, GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
+    AuthenticateRequest, AuthenticateResponse, AutoAddDirStatus, ClearDeadDeliveriesRequest,
+    ClearDeadDeliveriesResponse, ConfigChanged, CreateLabelRequest, CreateTorrentRequest,
+    CreateTorrentResponse, CreateUserRequest, CreateUserResponse, DeleteLabelRequest,
+    DeleteLabelResponse, DeleteUserRequest, DeleteUserResponse, Disk as ProtoDisk,
+    DiskZone as ProtoDiskZone, EventEntry, ForceAnnounceRequest, ForceAnnounceResponse,
+    GetAutoAddStatusRequest, GetAutoAddStatusResponse, GetConfigRequest, GetConfigResponse,
+    GetDisksRequest, GetDisksResponse, GetHookStatusRequest, GetHookStatusResponse,
+    GetNotificationStatusRequest, GetNotificationStatusResponse, GetPieceMapRequest,
+    GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse, GetStatsRequest,
+    GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
     GetTorrentFilesResponse, GetTorrentPeersRequest, GetTorrentPeersResponse, GetTorrentRequest,
     GetTorrentResponse, GetTorrentTrackersRequest, GetTorrentTrackersResponse, GetWebSeedsRequest,
     GetWebSeedsResponse, HookRun as ProtoHookRun, ImportOutcome, ImportPreviewRequest,
@@ -2235,6 +2236,19 @@ impl Ferrent for FerrentService {
             .await
             .map_err(Status::internal)?;
         Ok(Response::new(SendTestNotificationResponse { queued }))
+    }
+
+    async fn clear_dead_deliveries(
+        &self,
+        request: Request<ClearDeadDeliveriesRequest>,
+    ) -> Result<Response<ClearDeadDeliveriesResponse>, Status> {
+        self.state.auth.check_write(request.metadata())?;
+        let cleared = self
+            .state
+            .clear_dead_deliveries()
+            .await
+            .map_err(Status::internal)?;
+        Ok(Response::new(ClearDeadDeliveriesResponse { cleared }))
     }
 
     async fn search_torrents(

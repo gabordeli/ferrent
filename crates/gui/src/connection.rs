@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use ferrent_protocol::client::{AuthClient, connect as protocol_connect};
 use ferrent_protocol::tls::fingerprint_from_pem;
 use ferrent_protocol::v1::{
-    AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest, CreateUserRequest,
-    DeleteLabelRequest, DeleteUserRequest, EventEntry, ForceAnnounceRequest,
+    AddTrackerRequest, ClearDeadDeliveriesRequest, CreateLabelRequest, CreateTorrentRequest,
+    CreateUserRequest, DeleteLabelRequest, DeleteUserRequest, EventEntry, ForceAnnounceRequest,
     GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest, GetHookStatusRequest,
     GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest,
     GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest,
@@ -914,6 +914,16 @@ pub async fn notification_status(client: &AuthClient) -> Result<NotifyStatus, St
         channels: response.channels,
         last_error: response.last_error,
     })
+}
+
+/// Drops the dead letters; the status line stops naming the old failure.
+pub async fn clear_dead_deliveries(client: &AuthClient) -> Result<u32, String> {
+    let mut client = client.clone();
+    client
+        .clear_dead_deliveries(ClearDeadDeliveriesRequest {})
+        .await
+        .map(|response| response.into_inner().cleared)
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))
 }
 
 /// The storage payload: the filesystems with their zones, plus the daemon's

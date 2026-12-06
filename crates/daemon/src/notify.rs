@@ -1434,6 +1434,17 @@ impl crate::rpc::AppState {
         .map_err(|error| error.to_string())?
     }
 
+    /// Drops the dead letters; the pending ones keep their schedule.
+    pub async fn clear_dead_deliveries(&self) -> Result<u32, String> {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || {
+            let mut store = store.lock().expect("state store mutex poisoned");
+            clear_dead(&mut **store).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Runs one router pass now (used by the loop and the tests).
     pub async fn notify_tick(&self, now: i64) -> Result<OutboxStatus, String> {
         let config = self.config.resolved().map_err(|error| error.to_string())?;
@@ -1872,6 +1883,13 @@ mod tests {
         enqueue_at(&mut store, &event(2), "", rules(&[], &[telegram("42")]), 0).expect("queue");
         let report = status(&store).expect("status");
         assert_eq!(report.dead, 1);
+        assert_eq!(report.pending, 1);
+        assert!(report.last_error.is_empty(), "{report:?}");
+
+        // Clearing the dead letters also retires the message and the counter.
+        assert_eq!(clear_dead(&mut store).expect("clear"), 1);
+        let report = status(&store).expect("status");
+        assert_eq!(report.dead, 0);
         assert_eq!(report.pending, 1);
         assert!(report.last_error.is_empty(), "{report:?}");
     }

@@ -414,6 +414,8 @@ enum Message {
         result: Result<ServerStatus, String>,
     },
     OpenIndexerSearch,
+    ClearDeadDeliveries,
+    DeadDeliveriesCleared(Result<u32, String>),
     SearchQuery(String),
     SearchSubmit,
     SearchDone(Result<(Vec<Hit>, Vec<String>), String>),
@@ -2309,6 +2311,8 @@ impl App {
                 result,
             } => self.server_tested(profile, fingerprint, result),
             Message::OpenIndexerSearch => self.open_search(),
+            Message::ClearDeadDeliveries => self.clear_dead_deliveries(),
+            Message::DeadDeliveriesCleared(result) => self.dead_deliveries_cleared(result),
             Message::SearchQuery(value) => {
                 self.search.query = value;
                 Task::none()
@@ -3794,6 +3798,26 @@ impl App {
         };
         self.fields = Fields::from_profile(&profile);
         self.start_profile_connection(profile)
+    }
+
+    fn clear_dead_deliveries(&mut self) -> Task<Message> {
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        Task::perform(
+            async move { connection::clear_dead_deliveries(&client).await },
+            Message::DeadDeliveriesCleared,
+        )
+    }
+
+    fn dead_deliveries_cleared(&mut self, result: Result<u32, String>) -> Task<Message> {
+        match result {
+            Ok(cleared) => {
+                self.settings.message = format!("{} {cleared}", i18n::t("Dead letters removed:"));
+            }
+            Err(error) => self.settings.message = error,
+        }
+        self.load_notify_status()
     }
 
     fn open_search(&mut self) -> Task<Message> {
@@ -5530,6 +5554,11 @@ impl App {
             },
         );
 
+        let dead = settings
+            .notify_status
+            .as_ref()
+            .map_or(0, |(_, dead, _, _)| *dead);
+
         row![
             list,
             container(
@@ -5549,6 +5578,12 @@ impl App {
                             .size(10)
                             .color(theme::text_muted())
                             .width(Length::Fill),
+                        container(action_button(
+                            i18n::t("Clear dead"),
+                            Message::ClearDeadDeliveries,
+                            !settings.loading && dead > 0
+                        ))
+                        .width(Length::Fixed(110.0)),
                         container(action_button(
                             "Test",
                             Message::NotifyTest,

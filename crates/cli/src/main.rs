@@ -9,21 +9,21 @@ use std::path::PathBuf;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use ferrent_protocol::client::AuthClient;
 use ferrent_protocol::v1::{
-    AddTorrentRequest, AddTrackerRequest, CreateLabelRequest, CreateTorrentRequest,
-    CreateUserRequest, DeleteLabelRequest, DeleteUserRequest, ForceAnnounceRequest,
-    GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest, GetHookStatusRequest,
-    GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest,
-    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentRequest,
-    GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest, ImportStateResponse, Label,
-    ListAuditRequest, ListEventsRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest,
-    MoveTorrentRequest, PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection,
-    RecheckTorrentRequest, RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest,
-    RemoveTrackerRequest, RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest,
-    RotateUserTokenRequest, RssRule, ScanAutoAddRequest, SendTestNotificationRequest,
-    SetConfigRequest, SetFilePrioritiesRequest, SetPieceBoostRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetTorrentLimitsRequest,
-    SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest, SortField,
-    TestListenPortRequest, UpdateLabelRequest, WatchRequest,
+    AddTorrentRequest, AddTrackerRequest, ClearDeadDeliveriesRequest, CreateLabelRequest,
+    CreateTorrentRequest, CreateUserRequest, DeleteLabelRequest, DeleteUserRequest,
+    ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest,
+    GetHookStatusRequest, GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest,
+    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
+    GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest,
+    ImportStateResponse, Label, ListAuditRequest, ListEventsRequest, ListLabelsRequest,
+    ListTorrentsRequest, ListUsersRequest, MoveTorrentRequest, PauseTorrentRequest,
+    PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest, RefreshBlocklistRequest,
+    RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
+    RenameTorrentRequest, ResumeTorrentRequest, RotateUserTokenRequest, RssRule,
+    ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest,
+    SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
+    SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
+    SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -610,6 +610,8 @@ enum NotifyCommand {
     Test,
     /// Print the outbox counters.
     Status,
+    /// Drop the dead letters.
+    ClearDead,
 }
 
 #[derive(Subcommand)]
@@ -2055,6 +2057,17 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     output::print_json(&json!({ "queued": response.queued }));
                 } else {
                     println!("queued {} test delivery(ies)", response.queued);
+                }
+            }
+            NotifyCommand::ClearDead => {
+                let response = client
+                    .clear_dead_deliveries(ClearDeadDeliveriesRequest {})
+                    .await?
+                    .into_inner();
+                if json {
+                    output::print_json(&json!({ "cleared": response.cleared }));
+                } else {
+                    println!("cleared {}", response.cleared);
                 }
             }
             NotifyCommand::Status => {

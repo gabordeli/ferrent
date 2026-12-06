@@ -634,3 +634,6 @@
 "Provider failed" = "Indexer-hiba"
 "Type something to search for" = "Adj meg egy keresett szöveget"
 "This hit has no source to add" = "Ehhez a találathoz nincs hozzáadható forrás"
+"Clear dead" = "Halottak törlése"
+"Dead letters removed:" = "Törölt halott kézbesítés:"
+"Drop the dead letters" = "A halott kézbesítések törlése"

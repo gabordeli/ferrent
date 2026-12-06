@@ -475,14 +475,20 @@ restart után is megmarad), a legújabb elöl. Fajták: `state` (állapotváltá
 `{"events":[{"seq","at_unix","kind","torrent_id","name","from","to",
 "detail"}]}`.
 
-### `ferrent-cli notify test` / `ferrent-cli notify status`
+### `ferrent-cli notify test` / `ferrent-cli notify status` / `notify clear-dead`
 
 ```text
 $ ferrent-cli notify status
-pending 0 dead 0 channels 1
+pending 0 dead 1 channels 1
+last error: telegram: Bad Request: chat not found
+
+$ ferrent-cli notify clear-dead
+cleared 1
 ```
 
-Próbaküldés minden engedélyezett webhookra, illetve a kimenő sor számlálói.
+Próbaküldés minden engedélyezett csatornára, a kimenő sor számlálói, illetve a
+halott (véglegesen elutasított) kézbesítések törlése. A törlés csak a halott
+sorokat viszi el, a várakozókat nem; a státusz hibaoka is eltűnik vele.
 
 ### `ferrent-cli servers`
 
