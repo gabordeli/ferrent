@@ -888,6 +888,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     magnet: String::new(),
                     sequential,
                     resume_data: Vec::new(),
+                    torrent_url: String::new(),
                 })
                 .await?
                 .into_inner();

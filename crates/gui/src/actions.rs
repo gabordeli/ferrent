@@ -102,6 +102,7 @@ pub async fn add(
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;

@@ -136,6 +136,7 @@ async fn tls_auth_and_crud() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add")
@@ -152,6 +153,7 @@ async fn tls_auth_and_crud() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("duplicate add")
@@ -245,6 +247,7 @@ async fn session_add_paused_pauses_a_new_torrent() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add")
@@ -285,6 +288,7 @@ async fn the_event_trace_records_an_add() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add")
@@ -371,6 +375,7 @@ async fn label_crud_assignment_and_filter() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add auto")
@@ -385,6 +390,7 @@ async fn label_crud_assignment_and_filter() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add other")
@@ -528,6 +534,7 @@ async fn watch_streams_added_and_stays_idle() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add");
@@ -662,6 +669,7 @@ async fn file_priorities_are_validated_against_the_file_count() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add")

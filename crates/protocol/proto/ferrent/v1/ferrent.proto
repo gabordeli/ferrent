@@ -73,6 +73,8 @@ service Ferrent {
   // Streams one file's bytes. The caller sends the Range window, so a player
   // can seek without the whole payload travelling through the daemon.
   rpc StreamFile(StreamFileRequest) returns (stream StreamFileChunk);
+  // Searches the configured indexers; each hit can be added as-is.
+  rpc SearchTorrents(SearchTorrentsRequest) returns (SearchTorrentsResponse);
   // Moves a torrent up or down in the download queue.
   rpc MoveTorrent(MoveTorrentRequest) returns (MoveTorrentResponse);
   // Points a torrent at another save path without copying, then re-checks it.
@@ -322,6 +324,8 @@ message AddTorrentRequest {
   // when the daemon should check the payload itself. An import passes the
   // source client's blob so the finished data is not rechecked.
   bytes resume_data = 8;
+  // A .torrent URL the daemon downloads itself (an indexer hit).
+  string torrent_url = 9;
 }
 
 // Response with the engine-assigned torrent id.
@@ -671,6 +675,33 @@ message ListTorrentsResponse {
 message WatchRequest {}
 
 // One delta from the daemon.
+message SearchTorrentsRequest {
+  string query = 1;
+  // Hits to return; the daemon caps it.
+  uint32 limit = 2;
+}
+
+message SearchTorrentsResponse {
+  repeated SearchHit hits = 1;
+  // Providers that failed or timed out, one message each.
+  repeated string errors = 2;
+}
+
+message SearchHit {
+  // Provider name, e.g. "internet-archive".
+  string provider = 1;
+  string title = 2;
+  uint64 size_bytes = 3;
+  uint32 seeds = 4;
+  uint32 peers = 5;
+  // A magnet URI, when the provider knows the info hash.
+  string magnet = 6;
+  // A .torrent URL the add path can download.
+  string torrent_url = 7;
+  // The human-readable item page.
+  string details_url = 8;
+}
+
 message StreamFileRequest {
   uint64 id = 1;
   // Zero-based index, in the order of GetTorrentFiles.

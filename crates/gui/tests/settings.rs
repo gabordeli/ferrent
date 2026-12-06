@@ -209,6 +209,7 @@ async fn hook_runs_appear_in_the_status() {
             magnet: String::new(),
             sequential: false,
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .expect("add torrent");

@@ -673,6 +673,7 @@ pub async fn add(
             magnet: body.magnet,
             sequential: body.sequential.unwrap_or(false),
             resume_data: Vec::new(),
+            torrent_url: String::new(),
         })
         .await
         .map_err(grpc)?

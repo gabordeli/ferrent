@@ -42,10 +42,11 @@ use ferrent_protocol::v1::{
     Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, RenameTorrentRequest,
     RenameTorrentResponse, ResumeTorrentRequest, ResumeTorrentResponse, RevokeSessionRequest,
     RevokeSessionResponse, RotateUserTokenRequest, RotateUserTokenResponse, RssPreviewItem,
-    ScanAutoAddRequest, ScanAutoAddResponse, SendTestNotificationRequest,
-    SendTestNotificationResponse, SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest,
-    SetFilePrioritiesResponse, SetPieceBoostRequest, SetPieceBoostResponse, SetSequentialRequest,
-    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
+    ScanAutoAddRequest, ScanAutoAddResponse, SearchHit as ProtoSearchHit, SearchTorrentsRequest,
+    SearchTorrentsResponse, SendTestNotificationRequest, SendTestNotificationResponse,
+    SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest, SetFilePrioritiesResponse,
+    SetPieceBoostRequest, SetPieceBoostResponse, SetSequentialRequest, SetSequentialResponse,
+    SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
     SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse,
     SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse,
     SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, StreamFileChunk,
@@ -583,7 +584,21 @@ impl Ferrent for FerrentService {
         request: Request<AddTorrentRequest>,
     ) -> Result<Response<AddTorrentResponse>, Status> {
         let actor = self.state.auth.check_write(request.metadata())?;
-        let request = request.into_inner();
+        let mut request = request.into_inner();
+        // An indexer hit names a .torrent URL; the daemon downloads it here so
+        // the client keeps using the one add route.
+        if request.metainfo.is_empty()
+            && request.magnet.trim().is_empty()
+            && !request.torrent_url.trim().is_empty()
+        {
+            let url = request.torrent_url.trim().to_owned();
+            let bytes = tokio::task::spawn_blocking(move || crate::search::fetch_torrent(&url))
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?
+                .map_err(Status::invalid_argument)?;
+            request.metainfo = bytes;
+            request.torrent_url.clear();
+        }
         let label = crate::labels::Label::normalize_name(&request.label);
         if !label.is_empty()
             && self
@@ -911,6 +926,7 @@ impl Ferrent for FerrentService {
                 magnet: String::new(),
                 sequential: false,
                 resume_data: torrent.resume_data.clone().unwrap_or_default(),
+                torrent_url: String::new(),
             });
             *add.metadata_mut() = metadata.clone();
             match self.add_torrent(add).await {
@@ -2222,6 +2238,41 @@ impl Ferrent for FerrentService {
         Ok(Response::new(SendTestNotificationResponse { queued }))
     }
 
+    async fn search_torrents(
+        &self,
+        request: Request<SearchTorrentsRequest>,
+    ) -> Result<Response<SearchTorrentsResponse>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let request = request.into_inner();
+        let query = request.query.trim().to_owned();
+        if query.is_empty() {
+            return Err(Status::invalid_argument("the query must not be empty"));
+        }
+        let limit = request.limit.clamp(1, 20);
+        let (hits, errors) = tokio::task::spawn_blocking(move || {
+            let providers = crate::search::providers();
+            crate::search::search_all(&providers, &query, limit)
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?;
+        Ok(Response::new(SearchTorrentsResponse {
+            hits: hits
+                .into_iter()
+                .map(|hit| ProtoSearchHit {
+                    provider: hit.provider,
+                    title: hit.title,
+                    size_bytes: hit.size_bytes,
+                    seeds: hit.seeds,
+                    peers: hit.peers,
+                    magnet: hit.magnet,
+                    torrent_url: hit.torrent_url,
+                    details_url: hit.details_url,
+                })
+                .collect(),
+            errors,
+        }))
+    }
+
     async fn get_config(
         &self,
         request: Request<GetConfigRequest>,
@@ -3520,6 +3571,7 @@ staging = true
                 magnet: String::new(),
                 sequential: false,
                 resume_data: Vec::new(),
+                torrent_url: String::new(),
             }))
             .await
             .expect("add")
@@ -3569,6 +3621,7 @@ staging = true
                 magnet: String::new(),
                 sequential: false,
                 resume_data: Vec::new(),
+                torrent_url: String::new(),
             }))
             .await
             .expect_err("low disk");
@@ -3605,6 +3658,7 @@ staging = true
                 magnet: String::new(),
                 sequential: false,
                 resume_data: Vec::new(),
+                torrent_url: String::new(),
             }))
             .await
             .expect_err("payload does not fit");
