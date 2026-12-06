@@ -918,19 +918,25 @@ pub struct OutboxStatus {
     pub pending: u32,
     pub dead: u32,
     pub sent: u32,
-    /// The rejection behind the newest dead delivery, empty when none failed.
+    /// The rejection behind the newest delivery, empty when it did not fail.
     pub last_error: String,
 }
 
 pub fn status(store: &dyn StateStore) -> Result<OutboxStatus, StoreError> {
     let mut status = OutboxStatus::default();
-    let mut newest_dead: Option<(u64, String)> = None;
+    // Only the newest delivery speaks for the channel: a dead row stays in the
+    // outbox forever, so an older rejection must not outlive a later success.
+    let mut newest: Option<(u64, Option<String>)> = None;
     for delivery in deliveries(store)? {
         if delivery.dead {
             status.dead = status.dead.saturating_add(1);
-            let Some(error) = delivery.last_error.as_deref() else {
-                continue;
-            };
+        } else {
+            status.pending = status.pending.saturating_add(1);
+        }
+        if newest.as_ref().is_some_and(|(seq, _)| delivery.seq < *seq) {
+            continue;
+        }
+        let rejection = delivery.dead.then(|| {
             let channel = if delivery.smtp.is_some() {
                 "email"
             } else if delivery.telegram.is_some() {
@@ -938,17 +944,14 @@ pub fn status(store: &dyn StateStore) -> Result<OutboxStatus, StoreError> {
             } else {
                 "webhook"
             };
-            if newest_dead
-                .as_ref()
-                .is_none_or(|(seq, _)| delivery.seq >= *seq)
-            {
-                newest_dead = Some((delivery.seq, format!("{channel}: {error}")));
-            }
-        } else {
-            status.pending = status.pending.saturating_add(1);
-        }
+            let error = delivery.last_error.as_deref().unwrap_or("rejected");
+            format!("{channel}: {error}")
+        });
+        newest = Some((delivery.seq, rejection));
     }
-    status.last_error = newest_dead.map(|(_, error)| error).unwrap_or_default();
+    status.last_error = newest
+        .and_then(|(_, rejection)| rejection)
+        .unwrap_or_default();
     Ok(status)
 }
 
@@ -1755,6 +1758,13 @@ mod tests {
         let report = status(&store).expect("status");
         assert_eq!(report.dead, 1);
         assert_eq!(report.last_error, "telegram: Bad Request: chat not found");
+
+        // A newer delivery still in flight speaks for the channel instead.
+        enqueue_at(&mut store, &event(2), "", rules(&[], &[telegram("42")]), 0).expect("queue");
+        let report = status(&store).expect("status");
+        assert_eq!(report.dead, 1);
+        assert_eq!(report.pending, 1);
+        assert!(report.last_error.is_empty(), "{report:?}");
     }
 
     #[test]

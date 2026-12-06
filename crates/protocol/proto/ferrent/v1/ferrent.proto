@@ -144,7 +144,8 @@ message GetNotificationStatusResponse {
   uint32 dead = 2;
   // Enabled notification channels in the configuration.
   uint32 channels = 3;
-  // The rejection behind the newest dead delivery ("telegram: chat not found").
+  // Why the newest delivery failed ("telegram: chat not found"); empty once a
+  // later delivery succeeds.
   string last_error = 4;
 }
 
