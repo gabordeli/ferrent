@@ -91,6 +91,7 @@ chrono-tz = "0.10.4"
 zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
 tar = "0.4.46"
 flate2 = "1.1.11"
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "hostname"] }
 
 # Free space and filesystem identity: statvfs/st_dev on Unix, the Win32
 # volume and disk-space calls on Windows.

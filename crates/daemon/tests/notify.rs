@@ -77,6 +77,7 @@ fn webhook_delivery(base: &str, secret: &str) -> Delivery {
         url: format!("{base}/hook"),
         secret: secret.to_owned(),
         telegram: None,
+        smtp: None,
         timeout_ms: 2000,
         attempt: 0,
         next_at: 0,
@@ -104,6 +105,7 @@ fn telegram_delivery(base: &str) -> Delivery {
             chat_id: "-100".to_owned(),
             message_thread_id: "5".to_owned(),
         }),
+        smtp: None,
         timeout_ms: 2000,
         attempt: 0,
         next_at: 0,
@@ -198,6 +200,7 @@ fn quiet_hours_hold_telegram_deliveries() {
             NotifyRules {
                 webhooks: &webhooks,
                 telegram: &telegram,
+                smtp: None,
                 label_filter: "",
             },
             0,

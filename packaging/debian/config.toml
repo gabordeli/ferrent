@@ -47,6 +47,18 @@ token_file = "/etc/ferrent/token"
 # pex = true
 # lsd = true
 
+# [notify.smtp]
+# Mail the notable events. `tls` is starttls (587), implicit (465) or none.
+# enabled = false
+# host = "smtp.example.org"
+# port = 587
+# username = ""
+# password = ""
+# from = "ferrent@example.org"
+# to = ["you@example.org"]
+# tls = "starttls"
+# events = ["finished", "error"]
+
 # [extract]
 # Unpack finished archives. Entries that would leave the target (absolute
 # paths, "..", links) are refused; the torrent itself is never touched.

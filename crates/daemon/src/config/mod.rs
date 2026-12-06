@@ -12,8 +12,9 @@ use std::path::PathBuf;
 
 pub use apply::ConfigStore;
 pub use schema::{
-    DiskGuardConfig, ExtractConfig, FileConfig, LowAction, NotifyConfig, QueueConfig,
-    ResolvedConfig, RssConfig, RssFeedConfig, RssRuleConfig, SessionConfig, read_token_file,
+    DiskGuardConfig, ExtractConfig, FileConfig, LowAction, NotifyConfig, NotifySmtpConfig,
+    QueueConfig, ResolvedConfig, RssConfig, RssFeedConfig, RssRuleConfig, SessionConfig,
+    read_token_file,
 };
 
 /// A configuration read, parse, validation or revision error.

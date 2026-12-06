@@ -421,6 +421,87 @@ pub struct NotifyConfig {
     pub timezone: String,
     /// Only deliver events with this label (empty = all).
     pub label_filter: String,
+    /// SMTP e-mail channel; one global mailbox for the notable events.
+    pub smtp: NotifySmtpConfig,
+}
+
+/// One SMTP mailbox for the notification router.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotifySmtpConfig {
+    /// Send e-mail for the events below.
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// Kept in the 0600 config, like the Telegram bot token.
+    pub password: String,
+    pub from: String,
+    pub to: Vec<String>,
+    /// `starttls`, `implicit` (port 465) or `none` (a local relay).
+    pub tls: String,
+    /// Event names (`finished`, `error`, ...); empty means every event.
+    pub events: Vec<String>,
+    pub timeout_ms: u64,
+}
+
+impl Default for NotifySmtpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: String::new(),
+            port: 587,
+            username: String::new(),
+            password: String::new(),
+            from: String::new(),
+            to: Vec::new(),
+            tls: "starttls".to_owned(),
+            events: vec!["finished".to_owned(), "error".to_owned()],
+            timeout_ms: 10_000,
+        }
+    }
+}
+
+impl NotifySmtpConfig {
+    /// Whether this event should reach the mailbox.
+    #[must_use]
+    pub fn wants(&self, event: &str) -> bool {
+        self.events.is_empty() || self.events.iter().any(|name| name == event)
+    }
+
+    /// Checks the mailbox before the daemon starts sending.
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.host.trim().is_empty() {
+            return Err("notify.smtp.host is required when SMTP is enabled".to_owned());
+        }
+        if self.port == 0 {
+            return Err("notify.smtp.port must be between 1 and 65535".to_owned());
+        }
+        if !["starttls", "implicit", "none"].contains(&self.tls.trim()) {
+            return Err("notify.smtp.tls must be starttls, implicit or none".to_owned());
+        }
+        if self.from.parse::<lettre::message::Mailbox>().is_err() {
+            return Err("notify.smtp.from is not a valid address".to_owned());
+        }
+        if self.to.is_empty() {
+            return Err("notify.smtp.to needs at least one address".to_owned());
+        }
+        for address in &self.to {
+            if address.parse::<lettre::message::Mailbox>().is_err() {
+                return Err(format!("notify.smtp.to has an invalid address: {address}"));
+            }
+        }
+        if !self.username.is_empty() && self.password.is_empty() {
+            return Err("notify.smtp.password is required with a username".to_owned());
+        }
+        if !(100..=60_000).contains(&self.timeout_ms) {
+            return Err("notify.smtp.timeout_ms must be between 100 and 60000".to_owned());
+        }
+        Ok(())
+    }
 }
 
 impl Default for NotifyConfig {
@@ -435,12 +516,13 @@ impl Default for NotifyConfig {
             quiet_end: String::new(),
             timezone: "UTC".to_owned(),
             label_filter: String::new(),
+            smtp: NotifySmtpConfig::default(),
         }
     }
 }
 
 impl NotifyConfig {
-    /// Checks every configured webhook.
+    /// Checks every configured webhook and the SMTP mailbox.
     pub fn validate(&self) -> Result<(), String> {
         for (index, rule) in self.webhook.iter().enumerate() {
             rule.validate()
@@ -457,6 +539,7 @@ impl NotifyConfig {
             ));
         }
         crate::notify::parse_quiet(&self.quiet_start, &self.quiet_end)?;
+        self.smtp.validate()?;
         if self.digest_events > 1_000 {
             return Err("notify.digest_events must be at most 1000".to_owned());
         }
@@ -1109,6 +1192,24 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn smtp_needs_a_host_and_addresses_when_enabled() {
+        let mut smtp = NotifySmtpConfig::default();
+        assert!(smtp.validate().is_ok(), "off is always valid");
+        smtp.enabled = true;
+        assert!(smtp.validate().is_err(), "no host");
+        smtp.host = "mail.example.org".to_owned();
+        smtp.from = "ferrent@example.org".to_owned();
+        smtp.to = vec!["ops@example.org".to_owned()];
+        assert!(smtp.validate().is_ok());
+        assert!(smtp.wants("finished"));
+        assert!(!smtp.wants("added"));
+        smtp.events.clear();
+        assert!(smtp.wants("added"), "an empty list accepts every event");
+        smtp.to = vec!["not an address".to_owned()];
+        assert!(smtp.validate().is_err());
     }
 
     #[test]

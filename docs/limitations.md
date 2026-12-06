@@ -5,7 +5,7 @@ mérés és a nyitott hibák: [docs/measurements/v1-rc1.md](measurements/v1-rc1.
 
 ## Funkcióhiány
 
-- Nincs többoldalas kereső; a HTTP range streaming, a kicsomagoló
+- Nincs többoldalas kereső; az SMTP e-mail, a HTTP range streaming, a kicsomagoló
   (zip/tar.gz) és a Deluge-/uTorrent-import viszont kész
   (`ferrent-cli import-deluge` / `import-utorrent`,
   [docs/deluge-migration.md](deluge-migration.md),

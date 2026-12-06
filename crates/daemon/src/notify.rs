@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::config::NotifySmtpConfig;
 use crate::events::{EventKind, HookEvent};
 use crate::store::{StateStore, StoreError, StoreOp};
 
@@ -167,6 +168,8 @@ impl TelegramRule {
 pub struct NotifyRules<'a> {
     pub webhooks: &'a [WebhookRule],
     pub telegram: &'a [TelegramRule],
+    /// The single SMTP mailbox, when enabled.
+    pub smtp: Option<&'a NotifySmtpConfig>,
     /// Global label filter; empty accepts every label.
     pub label_filter: &'a str,
 }
@@ -187,6 +190,21 @@ pub struct TelegramTarget {
     pub message_thread_id: String,
 }
 
+/// The SMTP endpoint of one delivery.
+///
+/// The password rides in the outbox like the Telegram bot token does: the
+/// store is 0600 and the retry needs the credential after a restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmtpTarget {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub from: String,
+    pub to: Vec<String>,
+    pub tls: String,
+}
+
 /// One queued delivery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Delivery {
@@ -202,6 +220,9 @@ pub struct Delivery {
     /// Set for Telegram deliveries.
     #[serde(default)]
     pub telegram: Option<TelegramTarget>,
+    /// Set for SMTP deliveries.
+    #[serde(default)]
+    pub smtp: Option<SmtpTarget>,
     pub timeout_ms: u64,
     pub attempt: u32,
     pub next_at: i64,
@@ -242,6 +263,12 @@ impl Delivery {
 
     /// The Telegram message for one delivery.
     #[must_use]
+    /// Subject line of the e-mail delivery.
+    #[must_use]
+    pub fn email_subject(&self) -> String {
+        format!("Ferrent: {} {name}", self.event.as_str(), name = self.name)
+    }
+
     pub fn telegram_text(&self) -> String {
         let mut text = format!(
             "<b>{}</b>\n{}",
@@ -314,9 +341,59 @@ fn agent(timeout_ms: u64) -> ureq::Agent {
 /// Sends one delivery (webhook JSON or Telegram message).
 #[must_use]
 pub fn send(delivery: &Delivery, text: Option<&str>) -> SendOutcome {
-    match &delivery.telegram {
-        Some(target) => send_telegram(delivery, target, text),
-        None => send_webhook(delivery),
+    match (&delivery.telegram, &delivery.smtp) {
+        (Some(target), _) => send_telegram(delivery, target, text),
+        (_, Some(target)) => send_email(delivery, target, text),
+        _ => send_webhook(delivery),
+    }
+}
+
+/// Sends one e-mail through the configured mailbox.
+#[must_use]
+pub fn send_email(delivery: &Delivery, target: &SmtpTarget, text: Option<&str>) -> SendOutcome {
+    use lettre::message::Mailbox;
+    use lettre::transport::smtp::authentication::Credentials;
+
+    let from: Mailbox = match target.from.parse() {
+        Ok(mailbox) => mailbox,
+        Err(error) => return SendOutcome::failed(None, format!("from: {error}")),
+    };
+    let mut builder = lettre::Message::builder()
+        .from(from)
+        .subject(delivery.email_subject());
+    for address in &target.to {
+        match address.parse::<Mailbox>() {
+            Ok(mailbox) => builder = builder.to(mailbox),
+            Err(error) => return SendOutcome::failed(None, format!("to {address}: {error}")),
+        }
+    }
+    let body = text.map_or_else(|| delivery.telegram_text(), str::to_owned);
+    let email = match builder.body(body) {
+        Ok(email) => email,
+        Err(error) => return SendOutcome::failed(None, error.to_string()),
+    };
+    let timeout = Some(Duration::from_millis(
+        delivery.timeout_ms.clamp(100, 60_000),
+    ));
+    let mut transport = match target.tls.trim() {
+        "implicit" => lettre::SmtpTransport::relay(&target.host),
+        "none" => Ok(lettre::SmtpTransport::builder_dangerous(&target.host)),
+        _ => lettre::SmtpTransport::starttls_relay(&target.host),
+    };
+    let mut transport = match transport {
+        Ok(builder) => builder.port(target.port).timeout(timeout),
+        Err(error) => return SendOutcome::failed(None, error.to_string()),
+    };
+    if !target.username.is_empty() {
+        transport = transport.credentials(Credentials::new(
+            target.username.clone(),
+            target.password.clone(),
+        ));
+    }
+    use lettre::Transport as _;
+    match transport.build().send(&email) {
+        Ok(response) => SendOutcome::ok(u16::from(response.code())),
+        Err(error) => SendOutcome::failed(None, error.to_string()),
     }
 }
 
@@ -496,6 +573,7 @@ pub fn enqueue_at(
             url: url.to_owned(),
             secret: rule.secret.clone(),
             telegram: None,
+            smtp: None,
             timeout_ms: rule.timeout_ms.clamp(100, 60_000),
             attempt: 0,
             next_at: now,
@@ -537,6 +615,7 @@ pub fn enqueue_at(
             url: String::new(),
             secret: String::new(),
             telegram: Some(target),
+            smtp: None,
             timeout_ms: rule.timeout_ms.clamp(100, 60_000),
             attempt: 0,
             next_at: now,
@@ -547,6 +626,53 @@ pub fn enqueue_at(
         };
         push_delivery(&mut operations, &delivery, dedupe)?;
         queued += 1;
+    }
+    if let Some(smtp) = rules
+        .smtp
+        .filter(|smtp| smtp.enabled && smtp.wants(event.kind.as_str()))
+    {
+        let target = SmtpTarget {
+            host: smtp.host.trim().to_owned(),
+            port: smtp.port,
+            username: smtp.username.trim().to_owned(),
+            password: smtp.password.clone(),
+            from: smtp.from.trim().to_owned(),
+            to: smtp
+                .to
+                .iter()
+                .map(|address| address.trim().to_owned())
+                .collect(),
+            tls: smtp.tls.trim().to_owned(),
+        };
+        let dedupe = dedupe_key(
+            event.seq,
+            &format!("email:{}:{}", target.from, target.to.join(",")),
+        );
+        if store.get(&dedupe)?.is_none() {
+            next = next.saturating_add(1);
+            let delivery = Delivery {
+                seq: next,
+                event_seq: event.seq,
+                event: event.kind,
+                torrent_id: event.torrent_id,
+                name: event.name.clone(),
+                infohash: event.infohash.clone(),
+                label: label.to_owned(),
+                url: String::new(),
+                secret: String::new(),
+                telegram: None,
+                smtp: Some(target),
+                timeout_ms: smtp.timeout_ms.clamp(100, 60_000),
+                attempt: 0,
+                next_at: now,
+                dead: false,
+                last_status: None,
+                last_error: None,
+                created_at: now,
+            };
+            push_delivery(&mut operations, &delivery, dedupe)?;
+            queued += 1;
+        }
     }
     if !operations.is_empty() {
         operations.push(StoreOp::Put {
@@ -858,17 +984,21 @@ impl crate::rpc::AppState {
             .to_owned();
         let config = self.config.resolved().map_err(|error| error.to_string())?;
         if config.notify.enabled
-            && (!config.notify.webhook.is_empty() || !config.notify.telegram.is_empty())
+            && (!config.notify.webhook.is_empty()
+                || !config.notify.telegram.is_empty()
+                || config.notify.smtp.enabled)
         {
             let queued = stored.clone();
             let webhooks = config.notify.webhook.clone();
             let telegram = config.notify.telegram.clone();
+            let smtp = config.notify.smtp.clone();
             let label_filter = config.notify.label_filter.clone();
             let store = Arc::clone(&self.store);
             tokio::task::spawn_blocking(move || {
                 let rules = NotifyRules {
                     webhooks: &webhooks,
                     telegram: &telegram,
+                    smtp: smtp.enabled.then_some(&smtp),
                     label_filter: &label_filter,
                 };
                 let mut store = store.lock().expect("state store mutex poisoned");
@@ -886,7 +1016,8 @@ impl crate::rpc::AppState {
         let config = self.config.resolved().map_err(|error| error.to_string())?;
         let webhooks = config.notify.webhook.clone();
         let telegram = config.notify.telegram.clone();
-        if webhooks.is_empty() && telegram.is_empty() {
+        let smtp = config.notify.smtp.clone();
+        if webhooks.is_empty() && telegram.is_empty() && !smtp.enabled {
             return Ok(0);
         }
         let now = std::time::SystemTime::now()
@@ -908,6 +1039,7 @@ impl crate::rpc::AppState {
             let rules = NotifyRules {
                 webhooks: &webhooks,
                 telegram: &telegram,
+                smtp: smtp.enabled.then_some(&smtp),
                 label_filter: "",
             };
             let queued = enqueue_at(&mut **store, &event, "", rules, now / 1000)
@@ -1042,6 +1174,96 @@ mod tests {
         }
     }
 
+    fn test_delivery() -> Delivery {
+        Delivery {
+            seq: 1,
+            event_seq: 1,
+            event: EventKind::Finished,
+            torrent_id: 7,
+            name: "payload".to_owned(),
+            infohash: String::new(),
+            label: String::new(),
+            url: String::new(),
+            secret: String::new(),
+            telegram: None,
+            smtp: None,
+            timeout_ms: 5_000,
+            attempt: 0,
+            next_at: 0,
+            dead: false,
+            last_status: None,
+            last_error: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn email_delivery_reaches_a_plain_smtp_server() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut captured = String::new();
+            stream.write_all(b"220 test ESMTP\r\n").expect("greet");
+            let mut in_data = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                if in_data {
+                    if line == ".\r\n" {
+                        stream.write_all(b"250 queued\r\n").expect("ack");
+                        in_data = false;
+                    } else {
+                        captured.push_str(&line);
+                    }
+                    continue;
+                }
+                let upper = line.to_ascii_uppercase();
+                if upper.starts_with("EHLO") || upper.starts_with("HELO") {
+                    stream.write_all(b"250-test\r\n250 OK\r\n").expect("ehlo");
+                } else if upper.starts_with("MAIL FROM") || upper.starts_with("RCPT TO") {
+                    stream.write_all(b"250 ok\r\n").expect("rcpt");
+                } else if upper.starts_with("DATA") {
+                    stream.write_all(b"354 go\r\n").expect("data");
+                    in_data = true;
+                } else if upper.starts_with("QUIT") {
+                    stream.write_all(b"221 bye\r\n").expect("quit");
+                    break;
+                } else {
+                    stream.write_all(b"250 ok\r\n").expect("ok");
+                }
+            }
+            captured
+        });
+
+        let target = SmtpTarget {
+            host: "127.0.0.1".to_owned(),
+            port,
+            username: String::new(),
+            password: String::new(),
+            from: "ferrent@example.org".to_owned(),
+            to: vec!["ops@example.org".to_owned()],
+            tls: "none".to_owned(),
+        };
+        let outcome = send_email(&test_delivery(), &target, Some("hello body"));
+        assert!(
+            outcome
+                .status
+                .is_some_and(|code| (200..300).contains(&code)),
+            "{outcome:?}"
+        );
+        let captured = server.join().expect("server");
+        assert!(
+            captured.contains("Subject: Ferrent: finished payload"),
+            "{captured}"
+        );
+        assert!(captured.contains("hello body"), "{captured}");
+    }
+
     fn rules<'a>(
         webhooks: &'a [WebhookRule],
         telegram_rules: &'a [TelegramRule],
@@ -1049,6 +1271,7 @@ mod tests {
         NotifyRules {
             webhooks,
             telegram: telegram_rules,
+            smtp: None,
             label_filter: "",
         }
     }
@@ -1133,6 +1356,7 @@ mod tests {
         let global = NotifyRules {
             webhooks: &[],
             telegram: &telegram_rules,
+            smtp: None,
             label_filter: "series",
         };
         assert_eq!(
@@ -1326,6 +1550,7 @@ mod tests {
                 chat_id: "1".to_owned(),
                 message_thread_id: String::new(),
             }),
+            smtp: None,
             timeout_ms: 1000,
             attempt: 0,
             next_at: 0,

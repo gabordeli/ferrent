@@ -119,14 +119,12 @@ Ezek a weboldal „csak a Ferrentben” oszlopához kellenek:
 2. **Prevent-suspend** – desktop-only, alacsony prioritás.
 3. **Kereső (több oldal)** – qB-szintű kényelem; plugin-architektúrát igényel
    (#92).
-4. **SMTP e-mail értesítés** – webhook/Telegram/Web Push van; a Deluge
-   Notification plugin e-mailje v1-ben nem cél (#94).
 
 Kész lett 2026-11-25 óta: port-teszt és random port + UPnP mapping státusz
 (#87), darabtérkép (#90), web Import oldal és queue-move (#85), in-app
 updater (#93), magnet add a valódi motorral (#98), DHT/PEX/LSD kapcsolók
 (#100), torrent-név átnevezése (#86), első/utolsó darab boost (#99),
-Extractor (#88), HTTP range streaming (#89).
+Extractor (#88), HTTP range streaming (#89), SMTP e-mail (#94).
 
 ## 6. M10 – Feature parity (lezárva)
 
