@@ -382,19 +382,24 @@ async fn add_torrent(
     config: &QbittorrentConfig,
 ) -> Response {
     let form = request.form();
-    let Some(metainfo) = request.torrent_file() else {
-        let urls = form.get("urls").cloned().unwrap_or_default();
-        if urls.starts_with("magnet:") {
-            return Response::fail(
-                415,
-                "Fails. Magnet links need the engine's metadata feature; send the .torrent file.",
-            );
-        }
+    let urls = form.get("urls").cloned().unwrap_or_default();
+    let magnet = urls.starts_with("magnet:").then_some(urls.clone());
+    let metainfo = request.torrent_file().unwrap_or_default();
+    if metainfo.is_empty() && magnet.is_none() {
         return Response::fail(400, "Fails. No torrent file in the request.");
-    };
-    let summary = match crate::autoadd::Summary::parse(&metainfo) {
-        Ok(summary) => summary,
-        Err(error) => return Response::fail(400, &format!("Fails. {error}")),
+    }
+    // *arr sends a magnet when the indexer has no .torrent; the engine fetches
+    // the metadata from the swarm, so the shim accepts both forms.
+    let summary = if metainfo.is_empty() {
+        crate::autoadd::Summary {
+            name: crate::autoadd::magnet_name(&urls),
+            total_bytes: 0,
+        }
+    } else {
+        match crate::autoadd::Summary::parse(&metainfo) {
+            Ok(summary) => summary,
+            Err(error) => return Response::fail(400, &format!("Fails. {error}")),
+        }
     };
     let category = form.get("category").cloned().unwrap_or_default();
     let requested = form
@@ -439,10 +444,20 @@ async fn add_torrent(
         return Response::fail(409, &message);
     }
 
+    let source = match magnet {
+        Some(uri) => TorrentSource::Magnet(uri),
+        None => TorrentSource::Metainfo(metainfo.clone()),
+    };
+    // The URI stands in for the metainfo until the swarm delivers it.
+    let stored = match &source {
+        TorrentSource::Metainfo(bytes) => bytes.clone(),
+        TorrentSource::Magnet(uri) => uri.clone().into_bytes(),
+    };
+    let is_magnet = matches!(source, TorrentSource::Magnet(_));
     let spec = AddTorrent {
         name: summary.name.clone(),
         total_bytes: summary.total_bytes,
-        source: TorrentSource::Metainfo(metainfo.clone()),
+        source,
         save_path: save_path.clone(),
         resume_data: None,
     };
@@ -462,7 +477,7 @@ async fn add_torrent(
         id,
         name: summary.name.clone(),
         save_path,
-        metainfo,
+        metainfo: stored,
         resume_data: None,
         paused_by_user: false,
         label: None,
@@ -472,6 +487,9 @@ async fn add_torrent(
         if let Err(error) = persist::save_torrent(&mut **store, &persisted) {
             return Response::fail(500, &error.to_string());
         }
+    }
+    if is_magnet {
+        state.track_magnet(id);
     }
     if !category.is_empty() {
         // *arr sends the category on every add, so the emulation owns the

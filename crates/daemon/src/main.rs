@@ -163,9 +163,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let mut control = TorrentControl::default();
     let mut restored_ids: Vec<TorrentId> = Vec::with_capacity(persisted.len());
     let mut paused_ids: Vec<TorrentId> = Vec::new();
+    let mut magnet_ids: Vec<TorrentId> = Vec::new();
     for torrent in persisted {
         let id = torrent.id;
         let paused_by_user = torrent.paused_by_user;
+        // A record whose metainfo is still the magnet URI waits for the sweep.
+        let magnet = torrent.magnet_uri().is_some();
         // The add itself carries the flag: pausing right after the add races
         // with the session's queue and the pause can be lost (FERRENT-81).
         if let Err(error) = engine.restore_torrent(id, torrent.into_add_torrent(), paused_by_user) {
@@ -175,6 +178,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         if paused_by_user {
             control.set_user(id, true);
             paused_ids.push(id);
+        }
+        if magnet {
+            magnet_ids.push(id);
         }
         restored_ids.push(id);
     }
@@ -205,6 +211,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         data_dir.clone(),
     ));
     let _event_log = ferrent_daemon::eventlog::spawn_event_log(Arc::clone(&state), event_log_rx);
+    // Magnet records restored from their URI keep fetching metadata; the sweep
+    // stores the blob once it arrives.
+    for id in magnet_ids {
+        state.track_magnet(id);
+    }
+    let _magnet_sweep = ferrent_daemon::magnet::spawn(Arc::clone(&state));
     // The token file's token is the built-in admin; configured users add
     // their own identities and roles on top of it.
     if !auth_users.is_empty() {

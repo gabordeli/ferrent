@@ -16,6 +16,7 @@ pub mod eventlog;
 pub mod events;
 pub mod hooks;
 pub mod labels;
+pub mod magnet;
 pub mod metrics;
 pub mod netbind;
 pub mod notify;

@@ -63,14 +63,42 @@ impl PersistedTorrent {
     /// Converts the record into an engine add request.
     #[must_use]
     pub fn into_add_torrent(self) -> AddTorrent {
+        let source = match self.magnet_uri() {
+            Some(uri) => TorrentSource::Magnet(uri),
+            None => TorrentSource::Metainfo(self.metainfo),
+        };
         AddTorrent {
             name: self.name,
             total_bytes: 0,
-            source: TorrentSource::Metainfo(self.metainfo),
+            source,
             save_path: self.save_path,
             resume_data: self.resume_data,
         }
     }
+
+    /// The magnet URI the torrent was added from, while no metadata arrived.
+    ///
+    /// A magnet add stores its URI in the metainfo slot: the swarm may not have
+    /// handed over the info dict before the daemon stops, and the URI is what
+    /// lets the restore pick the download up again.
+    #[must_use]
+    pub fn magnet_uri(&self) -> Option<String> {
+        self.metainfo
+            .starts_with(b"magnet:")
+            .then(|| String::from_utf8_lossy(&self.metainfo).into_owned())
+    }
+}
+
+/// Replaces a torrent's stored metainfo; a magnet URI becomes the real blob.
+pub fn save_metainfo(
+    store: &mut dyn StateStore,
+    id: TorrentId,
+    metainfo: &[u8],
+) -> Result<(), StoreError> {
+    store.batch(vec![StoreOp::Put {
+        key: key(id, METAINFO),
+        value: metainfo.to_vec(),
+    }])
 }
 
 /// Saves one torrent record.
@@ -518,5 +546,31 @@ mod tests {
         );
         assert_eq!(load_torrents(&store).expect("second load").len(), 2);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn magnet_uri_stays_the_source_until_metadata_arrives() {
+        let mut magnet = record(7, "magnet");
+        magnet.metainfo = b"magnet:?xt=urn:btih:abc".to_vec();
+        assert_eq!(
+            magnet.magnet_uri().as_deref(),
+            Some("magnet:?xt=urn:btih:abc")
+        );
+        assert!(matches!(
+            magnet.into_add_torrent().source,
+            TorrentSource::Magnet(uri) if uri == "magnet:?xt=urn:btih:abc"
+        ));
+
+        assert_eq!(record(8, "file").magnet_uri(), None);
+    }
+
+    #[test]
+    fn save_metainfo_replaces_the_placeholder() {
+        let mut store = MemoryStore::new();
+        save_metainfo(&mut store, 7, b"real-metainfo").expect("save");
+        assert_eq!(
+            store.get(&key(7, METAINFO)).expect("get"),
+            Some(b"real-metainfo".to_vec())
+        );
     }
 }

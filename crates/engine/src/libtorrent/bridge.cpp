@@ -13,6 +13,7 @@
 #include <libtorrent/hasher.hpp>
 #include <libtorrent/hex.hpp>
 #include <libtorrent/read_resume_data.hpp>
+#include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_status.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -238,27 +239,31 @@ Session::Session(uint64_t download_rate_limit, uint64_t upload_rate_limit, bool 
 Session::~Session() = default;
 
 FfiAddResult Session::add_impl(std::optional<uint64_t> requested_id,
-                               rust::Slice<const uint8_t> metainfo, rust::Str save_path,
+                               rust::Slice<const uint8_t> metainfo,
+                               std::optional<rust::Str> magnet, rust::Str save_path,
                                rust::Slice<const uint8_t> resume_data, bool paused) {
     impl_->last_error.clear();
 
     lt::error_code ec;
-    auto info = std::make_shared<lt::torrent_info>(
-        reinterpret_cast<char const *>(metainfo.data()), static_cast<int>(metainfo.size()), ec);
-    if (ec) {
-        impl_->last_error = ec.message();
-        return FfiAddResult{false, false, 0, rust::String(impl_->last_error)};
-    }
-
-    // Duplicate detection before add: libtorrent would return a second handle
-    // for the same info hash, which would break the id mapping.
-    auto const info_hash = info->info_hash();
-    if (auto existing = impl_->ids.find(info_hash); existing != impl_->ids.end()) {
-        impl_->last_error = "torrent already exists";
-        return FfiAddResult{false, true, existing->second, rust::String(impl_->last_error)};
-    }
-
     lt::add_torrent_params params;
+    if (magnet) {
+        // A magnet carries no info dict yet: libtorrent resolves it from the
+        // peers and starts the payload once the metadata is in.
+        lt::parse_magnet_uri(static_cast<std::string>(*magnet), params, ec);
+        if (ec) {
+            impl_->last_error = ec.message();
+            return FfiAddResult{false, false, 0, rust::String(impl_->last_error)};
+        }
+    } else {
+        auto info = std::make_shared<lt::torrent_info>(
+            reinterpret_cast<char const *>(metainfo.data()), static_cast<int>(metainfo.size()), ec);
+        if (ec) {
+            impl_->last_error = ec.message();
+            return FfiAddResult{false, false, 0, rust::String(impl_->last_error)};
+        }
+        params.ti = std::move(info);
+    }
+
     if (resume_data.size() > 0) {
         lt::error_code resume_ec;
         auto restored = lt::read_resume_data(
@@ -268,16 +273,52 @@ FfiAddResult Session::add_impl(std::optional<uint64_t> requested_id,
         // Unreadable resume data must not cost the torrent: fall back to a
         // plain add, which rechecks the files instead of failing the restore.
         if (!resume_ec) {
+            if (magnet) {
+                // The resume blob of a magnet holds only what libtorrent knew:
+                // keep the URI's hash and trackers while the blob is still thin.
+                if (!restored.info_hashes.has_v1() && !restored.info_hashes.has_v2() &&
+                    !restored.ti) {
+                    restored.info_hashes = params.info_hashes;
+                }
+                if (restored.trackers.empty()) {
+                    restored.trackers = params.trackers;
+                }
+            } else {
+                restored.ti = params.ti;
+            }
             params = std::move(restored);
         } else {
             impl_->last_error = resume_ec.message();
         }
     }
-    params.ti = std::move(info);
     params.save_path = static_cast<std::string>(save_path);
+
+    // Duplicate detection before add: libtorrent would return a second handle
+    // for the same info hash, which would break the id mapping. A magnet knows
+    // its hash from the xt parameter, so this works before the metadata lands.
+    lt::sha1_hash hash{};
+    bool known_hash = false;
+    if (params.info_hashes.has_v1()) {
+        hash = params.info_hashes.v1;
+        known_hash = true;
+    } else if (params.ti) {
+        hash = params.ti->info_hash();
+        known_hash = true;
+    }
+    if (known_hash) {
+        if (auto existing = impl_->ids.find(hash); existing != impl_->ids.end()) {
+            impl_->last_error = "torrent already exists";
+            return FfiAddResult{false, true, existing->second, rust::String(impl_->last_error)};
+        }
+    }
+
     // A metainfo without announce URLs gets the configured defaults; torrents
     // that carry their own trackers keep them untouched.
-    if (params.ti->trackers().empty()) {
+    bool has_trackers = !params.trackers.empty();
+    if (params.ti) {
+        has_trackers = has_trackers || !params.ti->trackers().empty();
+    }
+    if (!has_trackers) {
         for (auto const &tracker : impl_->default_trackers) {
             params.trackers.push_back(tracker);
         }
@@ -317,20 +358,57 @@ FfiAddResult Session::add_impl(std::optional<uint64_t> requested_id,
     }
 
     // v1 info hash; v2-only torrents need info_hashes() once they matter here.
-    impl_->ids.emplace(handle.info_hash(), id);
+    impl_->ids.emplace(known_hash ? hash : handle.info_hash(), id);
     impl_->handles.emplace(id, handle);
     return FfiAddResult{true, false, id, rust::String()};
 }
 
 FfiAddResult Session::add_torrent(rust::Slice<const uint8_t> metainfo, rust::Str save_path,
                                   rust::Slice<const uint8_t> resume_data) {
-    return add_impl(std::nullopt, metainfo, save_path, resume_data, false);
+    return add_impl(std::nullopt, metainfo, std::nullopt, save_path, resume_data, false);
+}
+
+FfiAddResult Session::add_magnet(rust::Str uri, rust::Str save_path,
+                                 rust::Slice<const uint8_t> resume_data) {
+    return add_impl(std::nullopt, rust::Slice<const uint8_t>(), uri, save_path, resume_data, false);
 }
 
 bool Session::restore_torrent(uint64_t id, rust::Slice<const uint8_t> metainfo,
                               rust::Str save_path, rust::Slice<const uint8_t> resume_data,
                               bool paused) {
-    return add_impl(id, metainfo, save_path, resume_data, paused).ok;
+    return add_impl(id, metainfo, std::nullopt, save_path, resume_data, paused).ok;
+}
+
+bool Session::restore_magnet(uint64_t id, rust::Str uri, rust::Str save_path,
+                             rust::Slice<const uint8_t> resume_data, bool paused) {
+    return add_impl(id, rust::Slice<const uint8_t>(), uri, save_path, resume_data, paused).ok;
+}
+
+rust::Vec<uint8_t> Session::metainfo(uint64_t id) const {
+    rust::Vec<uint8_t> out;
+    auto it = impl_->handles.find(id);
+    if (it == impl_->handles.end()) {
+        return out;
+    }
+    auto info = it->second.torrent_file();
+    if (!info) {
+        // A magnet without metadata yet has nothing to serialize.
+        return out;
+    }
+    // create_torrent copies the piece hashes from the live torrent_info, so the
+    // regenerated blob keeps the original info hash; the announce list comes
+    // from the handle's trackers.
+    lt::create_torrent torrent(*info);
+    for (auto const &tracker : info->trackers()) {
+        torrent.add_tracker(tracker.url, tracker.tier);
+    }
+    std::vector<char> encoded;
+    lt::bencode(std::back_inserter(encoded), torrent.generate());
+    out.reserve(encoded.size());
+    for (char byte : encoded) {
+        out.push_back(static_cast<uint8_t>(byte));
+    }
+    return out;
 }
 
 bool Session::request_resume(uint64_t id) {

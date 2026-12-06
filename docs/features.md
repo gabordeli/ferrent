@@ -13,6 +13,9 @@ gRPC API-ját vezérli. A részletes Deluge-összevetés:
 - **Állapot:** redb store + fastresume; leállításkor a resume adatok a
   store-ba mennek, induláskor recheck nélkül állnak vissza. A store
   könyvtárazárat tart, ezért egy adatkönyvtáron egy daemon fut.
+- **Hozzáadás:** `.torrent`, magnet URI és kliens-metainfo is; a magnet
+  info-dictje a swarmtól jön, a store addig a URI-t tartja, majd a valódi
+  blobot menti (restart a magnet nélkül, recheck nélkül áll vissza).
 - **API:** TLS gRPC, önaláírt cert + fingerprint pinning, Bearer token;
   44 RPC (torrentek, fájlok, trackerek, web seedek, címkék, limitek,
   config, import, státusz, watch stream).

@@ -29,9 +29,15 @@ class Session {
 
     FfiAddResult add_torrent(rust::Slice<const uint8_t> metainfo, rust::Str save_path,
                              rust::Slice<const uint8_t> resume_data);
+    FfiAddResult add_magnet(rust::Str uri, rust::Str save_path,
+                            rust::Slice<const uint8_t> resume_data);
     bool restore_torrent(uint64_t id, rust::Slice<const uint8_t> metainfo,
                          rust::Str save_path, rust::Slice<const uint8_t> resume_data,
                          bool paused);
+    bool restore_magnet(uint64_t id, rust::Str uri, rust::Str save_path,
+                        rust::Slice<const uint8_t> resume_data, bool paused);
+    /// The torrent's `.torrent` bytes; empty until a magnet's metadata arrives.
+    rust::Vec<uint8_t> metainfo(uint64_t id) const;
     bool request_resume(uint64_t id);
     rust::Vec<uint8_t> take_resume(uint64_t id);
     bool pause(uint64_t id);
@@ -83,9 +89,8 @@ class Session {
   private:
     FfiAddResult add_impl(std::optional<uint64_t> requested_id,
                           rust::Slice<const uint8_t> metainfo,
-                          rust::Str save_path,
-                          rust::Slice<const uint8_t> resume_data,
-                          bool paused);
+                          std::optional<rust::Str> magnet, rust::Str save_path,
+                          rust::Slice<const uint8_t> resume_data, bool paused);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

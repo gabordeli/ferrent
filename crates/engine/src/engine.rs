@@ -32,6 +32,15 @@ pub trait TorrentEngine: Send + 'static {
     /// Takes previously requested fastresume data, if it is ready.
     fn take_resume_data(&mut self, id: TorrentId) -> Result<Option<Vec<u8>>, EngineError>;
 
+    /// Returns the torrent's `.torrent` bytes once the metadata is known.
+    ///
+    /// A magnet starts without an info dict; the engine reports `Ok(None)` until
+    /// the metadata arrives from the swarm.
+    fn metainfo(&mut self, id: TorrentId) -> Result<Option<Vec<u8>>, EngineError> {
+        let _ = id;
+        Ok(None)
+    }
+
     /// Pauses a torrent. Idempotent when it is already paused.
     fn pause(&mut self, id: TorrentId) -> Result<(), EngineError>;
 

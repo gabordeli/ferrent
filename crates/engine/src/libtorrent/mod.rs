@@ -48,6 +48,10 @@ enum Command {
         id: TorrentId,
         reply: Sender<Result<Option<Vec<u8>>, EngineError>>,
     },
+    Metainfo {
+        id: TorrentId,
+        reply: Sender<Result<Option<Vec<u8>>, EngineError>>,
+    },
     Pause {
         id: TorrentId,
         reply: Sender<Result<(), EngineError>>,
@@ -241,6 +245,12 @@ impl TorrentEngine for LibtorrentEngine {
     fn take_resume_data(&mut self, id: TorrentId) -> Result<Option<Vec<u8>>, EngineError> {
         let (reply, response) = mpsc::channel();
         self.send(Command::TakeResume { id, reply })?;
+        Self::recv(response)
+    }
+
+    fn metainfo(&mut self, id: TorrentId) -> Result<Option<Vec<u8>>, EngineError> {
+        let (reply, response) = mpsc::channel();
+        self.send(Command::Metainfo { id, reply })?;
         Self::recv(response)
     }
 
@@ -512,21 +522,18 @@ fn run_worker(
     loop {
         match commands.recv_timeout(POLL_INTERVAL) {
             Ok(Command::Add { spec, reply }) => {
-                let metainfo = match &spec.source {
-                    TorrentSource::Metainfo(bytes) => bytes.clone(),
-                    TorrentSource::Magnet(_) => {
-                        let _ = reply.send(Err(EngineError::Rejected {
-                            reason: "magnet URIs are not supported by the libtorrent backend yet"
-                                .to_owned(),
-                        }));
-                        continue;
-                    }
-                };
                 let save_path = spec.save_path.to_string_lossy().into_owned();
                 let resume_data = spec.resume_data.as_deref().unwrap_or(&[]);
-                let result = session
-                    .pin_mut()
-                    .add_torrent(&metainfo, &save_path, resume_data);
+                let result = match &spec.source {
+                    TorrentSource::Metainfo(bytes) => {
+                        session
+                            .pin_mut()
+                            .add_torrent(bytes, &save_path, resume_data)
+                    }
+                    TorrentSource::Magnet(uri) => {
+                        session.pin_mut().add_magnet(uri, &save_path, resume_data)
+                    }
+                };
                 if result.duplicate {
                     let _ = reply.send(Err(EngineError::AlreadyExists { id: result.id }));
                     continue;
@@ -548,22 +555,23 @@ fn run_worker(
                 paused,
                 reply,
             }) => {
-                let metainfo = match &spec.source {
-                    TorrentSource::Metainfo(bytes) => bytes.clone(),
-                    TorrentSource::Magnet(_) => {
-                        let _ = reply.send(Err(EngineError::Rejected {
-                            reason: "magnet URIs are not supported by the libtorrent backend yet"
-                                .to_owned(),
-                        }));
-                        continue;
-                    }
-                };
                 let save_path = spec.save_path.to_string_lossy().into_owned();
                 let resume_data = spec.resume_data.as_deref().unwrap_or(&[]);
-                if session
-                    .pin_mut()
-                    .restore_torrent(id, &metainfo, &save_path, resume_data, paused)
-                {
+                let restored = match &spec.source {
+                    TorrentSource::Metainfo(bytes) => session.pin_mut().restore_torrent(
+                        id,
+                        bytes,
+                        &save_path,
+                        resume_data,
+                        paused,
+                    ),
+                    TorrentSource::Magnet(uri) => {
+                        session
+                            .pin_mut()
+                            .restore_magnet(id, uri, &save_path, resume_data, paused)
+                    }
+                };
+                if restored {
                     let status = convert_status(session.status(id));
                     if status.progress >= 0.999 {
                         finished.insert(id);
@@ -586,6 +594,10 @@ fn run_worker(
             }
             Ok(Command::TakeResume { id, reply }) => {
                 let data: Vec<u8> = session.pin_mut().take_resume(id).into_iter().collect();
+                let _ = reply.send(Ok(if data.is_empty() { None } else { Some(data) }));
+            }
+            Ok(Command::Metainfo { id, reply }) => {
+                let data: Vec<u8> = session.metainfo(id).into_iter().collect();
                 let _ = reply.send(Ok(if data.is_empty() { None } else { Some(data) }));
             }
             Ok(Command::Pause { id, reply }) => {
@@ -1412,17 +1424,60 @@ mod tests {
     }
 
     #[test]
-    fn magnet_source_is_rejected() {
+    fn magnet_source_is_accepted_before_metadata() {
         let mut engine = LibtorrentEngine::new(EngineSettings::default());
-        let error = engine
+        let dir = temp_dir("libtorrent-magnet");
+        let id = engine
             .add_torrent(AddTorrent {
                 name: "magnet".to_owned(),
                 total_bytes: 0,
-                source: TorrentSource::Magnet("magnet:?xt=urn:btih:0123456789abcdef".to_owned()),
-                save_path: temp_dir("libtorrent-magnet"),
+                source: TorrentSource::Magnet(
+                    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=magnet"
+                        .to_owned(),
+                ),
+                save_path: dir.clone(),
                 resume_data: None,
             })
-            .expect_err("magnet should be rejected");
-        assert!(matches!(error, EngineError::Rejected { .. }));
+            .expect("magnet add");
+        let status = engine.status(id).expect("status");
+        assert_eq!(status.infohash, "0123456789abcdef0123456789abcdef01234567");
+        // No peer has sent the info dict, so the blob is not there yet.
+        assert_eq!(engine.metainfo(id).expect("metainfo"), None);
+        engine.remove(id, false).expect("remove");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn metainfo_survives_a_re_add() {
+        let mut engine = LibtorrentEngine::new(EngineSettings::default());
+        let dir = temp_dir("libtorrent-metainfo");
+        let id = engine
+            .add_torrent(AddTorrent {
+                name: "payload.bin".to_owned(),
+                total_bytes: FIXTURE.len() as u64,
+                source: TorrentSource::Metainfo(FIXTURE.to_vec()),
+                save_path: dir.clone(),
+                resume_data: None,
+            })
+            .expect("add");
+        let stored = engine.metainfo(id).expect("metainfo").expect("known");
+        let infohash = engine.status(id).expect("status").infohash;
+        engine.remove(id, false).expect("remove");
+
+        // The stored blob is what a restart hands to the engine instead of the
+        // original .torrent; the info hash must not move.
+        let mut second = LibtorrentEngine::new(EngineSettings::default());
+        let second_id = second
+            .add_torrent(AddTorrent {
+                name: "payload.bin".to_owned(),
+                total_bytes: FIXTURE.len() as u64,
+                source: TorrentSource::Metainfo(stored),
+                save_path: dir.clone(),
+                resume_data: None,
+            })
+            .expect("re-add");
+        assert_eq!(second.status(second_id).expect("status").infohash, infohash);
+        second.remove(second_id, false).expect("remove");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

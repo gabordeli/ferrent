@@ -436,9 +436,11 @@ impl AppState {
         } else {
             item.title.clone()
         };
+        let is_magnet = matches!(source, TorrentSource::Magnet(_));
         let metainfo = match &source {
             TorrentSource::Metainfo(bytes) => bytes.clone(),
-            TorrentSource::Magnet(_) => Vec::new(),
+            // The URI stands in for the metainfo until the swarm delivers it.
+            TorrentSource::Magnet(uri) => uri.clone().into_bytes(),
         };
         let spec = AddTorrent {
             name: name.clone(),
@@ -479,6 +481,9 @@ impl AppState {
         .map_err(|error| EngineError::Rejected {
             reason: error.to_string(),
         })?;
+        if is_magnet {
+            self.track_magnet(id);
+        }
         // The record alone is not enough: the list, the sidebar counts and
         // the completion move read the daemon's in-memory assignments.
         self.apply_rule_label(id, &label).await;

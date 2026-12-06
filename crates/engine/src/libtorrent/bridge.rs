@@ -115,6 +115,12 @@ pub(crate) mod ffi {
             save_path: &str,
             resume_data: &[u8],
         ) -> FfiAddResult;
+        fn add_magnet(
+            self: Pin<&mut Session>,
+            uri: &str,
+            save_path: &str,
+            resume_data: &[u8],
+        ) -> FfiAddResult;
         fn restore_torrent(
             self: Pin<&mut Session>,
             id: u64,
@@ -123,6 +129,15 @@ pub(crate) mod ffi {
             resume_data: &[u8],
             paused: bool,
         ) -> bool;
+        fn restore_magnet(
+            self: Pin<&mut Session>,
+            id: u64,
+            uri: &str,
+            save_path: &str,
+            resume_data: &[u8],
+            paused: bool,
+        ) -> bool;
+        fn metainfo(self: &Session, id: u64) -> Vec<u8>;
         fn request_resume(self: Pin<&mut Session>, id: u64) -> bool;
         fn take_resume(self: Pin<&mut Session>, id: u64) -> Vec<u8>;
         fn pause(self: Pin<&mut Session>, id: u64) -> bool;

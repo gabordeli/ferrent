@@ -2,7 +2,7 @@
 
 pub mod tls;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -112,6 +112,8 @@ pub struct AppState {
     pub ratio_status: Mutex<crate::automation::ratio::RatioStatus>,
     /// Installed IP blocklist summary, shared with `GetStatus`.
     pub(crate) blocklist: Mutex<BlocklistStatus>,
+    /// Magnet adds whose info dict has not reached the store yet.
+    pub(crate) magnet_pending: Mutex<BTreeSet<TorrentId>>,
     /// Unix seconds of the daemon start; session totals restart with it.
     pub(crate) started_unix: i64,
 }
@@ -158,6 +160,7 @@ impl AppState {
             ratio: Mutex::new(crate::automation::ratio::RatioState::default()),
             ratio_status: Mutex::new(crate::automation::ratio::RatioStatus::default()),
             blocklist: Mutex::new(BlocklistStatus::default()),
+            magnet_pending: Mutex::new(BTreeSet::new()),
             started_unix: chrono::Utc::now().timestamp(),
         }
     }
@@ -165,6 +168,23 @@ impl AppState {
     /// Installs the configured users; the token file's token stays the admin.
     pub fn set_users(&self, users: Vec<crate::auth::User>) {
         self.auth.replace_users(users);
+    }
+
+    /// Remembers a magnet add until its metainfo reaches the store.
+    pub fn track_magnet(&self, id: TorrentId) {
+        self.magnet_pending
+            .lock()
+            .expect("magnet set poisoned")
+            .insert(id);
+    }
+
+    /// Drops a magnet from the pending set once its metainfo is stored or the
+    /// torrent is gone.
+    pub fn magnet_settled(&self, id: TorrentId) {
+        self.magnet_pending
+            .lock()
+            .expect("magnet set poisoned")
+            .remove(&id);
     }
 
     /// Appends one audit entry; a store failure only logs.
@@ -625,9 +645,13 @@ impl Ferrent for FerrentService {
         let name = spec.name.clone();
         let match_name = name.clone();
         let save_path = spec.save_path.clone();
+        let is_magnet = matches!(spec.source, TorrentSource::Magnet(_));
+        // A magnet has no info dict yet: the URI goes into the store so a
+        // restart resumes the metadata download, and the sweeper swaps it for
+        // the real blob once the swarm delivers it.
         let metainfo = match &spec.source {
             TorrentSource::Metainfo(bytes) => bytes.clone(),
-            TorrentSource::Magnet(_) => Vec::new(),
+            TorrentSource::Magnet(uri) => uri.clone().into_bytes(),
         };
         let engine = Arc::clone(&self.state.engine);
         let result = tokio::task::spawn_blocking(move || {
@@ -667,6 +691,9 @@ impl Ferrent for FerrentService {
             };
             self.persist(move |store| persist::save_torrent(store, &persisted))
                 .await?;
+            if is_magnet {
+                self.state.track_magnet(id);
+            }
             if label.is_empty() {
                 self.match_and_assign(id, &match_name, &trackers).await?;
             } else {
@@ -1016,6 +1043,7 @@ impl Ferrent for FerrentService {
             .lock()
             .expect("pause control mutex poisoned")
             .clear(id);
+        self.state.magnet_settled(id);
         self.state
             .labels
             .lock()

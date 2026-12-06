@@ -1027,9 +1027,11 @@ impl crate::rpc::AppState {
     ) -> Result<AddOutcome, String> {
         let name = spec.name.clone();
         let save_path = spec.save_path.clone();
+        let is_magnet = matches!(spec.source, ferrent_engine::TorrentSource::Magnet(_));
         let metainfo = match &spec.source {
             ferrent_engine::TorrentSource::Metainfo(bytes) => bytes.clone(),
-            ferrent_engine::TorrentSource::Magnet(_) => Vec::new(),
+            // The URI stands in for the metainfo until the swarm delivers it.
+            ferrent_engine::TorrentSource::Magnet(uri) => uri.clone().into_bytes(),
         };
         let engine = std::sync::Arc::clone(&self.engine);
         let (id, duplicate, trackers, infohash) = tokio::task::spawn_blocking(move || {
@@ -1080,6 +1082,9 @@ impl crate::rpc::AppState {
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| format!("state store: {error}"))?;
+        if is_magnet {
+            self.track_magnet(id);
+        }
 
         let mut warning = None;
         let target = match label {
