@@ -2601,21 +2601,25 @@ impl App {
 
     fn page_status(&self) -> String {
         let total = self.page.total;
+        let filtered = !self.filter.trim().is_empty();
         if total == 0 {
-            return if self.filter.trim().is_empty() {
-                "0 torrents".to_owned()
+            return if filtered {
+                i18n::t("0 matching torrents").to_owned()
             } else {
-                "0 matching torrents".to_owned()
+                i18n::t("0 torrents").to_owned()
             };
         }
         let offset = self.page_offset.unwrap_or(0);
         let end = offset + self.page.torrents.len();
-        let what = if self.filter.trim().is_empty() {
-            "torrents"
+        let total_text = total.to_string();
+        let from_text = (offset + 1).to_string();
+        let end_text = end.to_string();
+        let args = [total_text.as_str(), from_text.as_str(), end_text.as_str()];
+        if filtered {
+            i18n::t_fmt("{} matching torrents ({}-{})", &args)
         } else {
-            "matching torrents"
-        };
-        format!("{total} {what} ({}-{end})", offset + 1)
+            i18n::t_fmt("{} torrents ({}-{})", &args)
+        }
     }
 
     fn fail_connection(&mut self, error: String) -> Task<Message> {

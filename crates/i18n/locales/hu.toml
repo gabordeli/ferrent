@@ -667,3 +667,5 @@
 "Poll (s)" = "Lekérdezés (s)"
 "{} selected" = "{} kijelölve"
 "{} selected on this page" = "{} kijelölve ezen az oldalon"
+"{} torrents ({}-{})" = "{} torrent ({}–{})"
+"{} matching torrents ({}-{})" = "{} találat ({}–{})"
