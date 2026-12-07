@@ -492,7 +492,6 @@ enum Modal {
     SetLabel,
     Rename,
     RenameTorrent,
-    RssRules,
     Search,
 }
 
@@ -506,7 +505,6 @@ impl Modal {
             Self::SetLabel => i18n::t("Set label"),
             Self::Rename => i18n::t("Rename file"),
             Self::RenameTorrent => i18n::t("Rename torrent"),
-            Self::RssRules => i18n::t("RSS rules"),
             Self::Search => i18n::t("Search torrents"),
         }
     }
@@ -520,7 +518,6 @@ impl Modal {
             Self::SetLabel => (420.0, 420.0),
             Self::Rename => (560.0, 480.0),
             Self::RenameTorrent => (460.0, 190.0),
-            Self::RssRules => (760.0, 560.0),
             Self::Search => (760.0, 620.0),
         }
     }
@@ -1405,6 +1402,7 @@ impl App {
             }
             Message::SettingsTab(tab) => {
                 self.settings.rss_editor_open = false;
+                self.settings.rss_rules_open = false;
                 self.settings.labels_editor_open = false;
                 self.settings.notify_editor_open = false;
                 self.settings.autoadd_editor_open = false;
@@ -1726,12 +1724,12 @@ impl App {
             }
             Message::RssRulesOpen => {
                 if self.settings.selected_rss().is_some() {
-                    self.open_modal(Modal::RssRules);
+                    self.settings.rss_rules_open = true;
                 }
                 Task::none()
             }
             Message::RssRulesClose => {
-                self.open_modal(Modal::Settings);
+                self.settings.rss_rules_open = false;
                 Task::none()
             }
             Message::RssRuleAdd => {
@@ -3885,7 +3883,6 @@ impl App {
             Modal::SetLabel => (self.set_label_view(), modal.size()),
             Modal::Rename => (self.rename_view(), modal.size()),
             Modal::RenameTorrent => (self.rename_torrent_view(), modal.size()),
-            Modal::RssRules => (self.rss_rules_view(), modal.size()),
             Modal::Search => (self.search_view(), modal.size()),
         };
         let overlay = self.modal_overlay(panel, size);
@@ -4530,8 +4527,9 @@ impl App {
             background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
             ..container::Style::default()
         });
-        mouse_area(layer).on_press(Message::ModalBackdrop).into()
-    }
+        // `opaque` keeps the wheel from reaching the table behind the modal
+        // once the panel's own scrollable is at its end.
+        iced::widget::opaque(mouse_area(layer).on_press(Message::ModalBackdrop))    }
 
     fn settings_view(&self) -> Element<'_, Message> {
         let settings = &self.settings;
@@ -4658,7 +4656,14 @@ impl App {
             text(settings.tab.hint())
                 .size(11)
                 .color(theme::text_muted()),
-            container(body).height(Length::Fill).padding([6, 0]),
+            // Right inset: the body's scrollbar must not cover the last
+            // control of a row (it hid the Remove button's padding).
+            container(body).height(Length::Fill).padding(iced::Padding {
+                top: 6.0,
+                right: 10.0,
+                bottom: 0.0,
+                left: 0.0,
+            }),
             footer,
         ]
         .spacing(6)
@@ -6112,12 +6117,15 @@ impl App {
             row![
                 text(i18n::t("RSS feeds")).size(12).font(theme::semibold()),
                 horizontal_space(),
-                action_button(i18n::t("Add"), Message::RssAdd, !settings.loading),
-                danger_button(
-                    i18n::t("Remove"),
-                    Message::RssRemove,
-                    settings.rss_selected.is_some() && !settings.loading,
-                ),
+                row![
+                    action_button(i18n::t("Add"), Message::RssAdd, !settings.loading),
+                    danger_button(
+                        i18n::t("Remove"),
+                        Message::RssRemove,
+                        settings.rss_selected.is_some() && !settings.loading,
+                    ),
+                ]
+                .spacing(8),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
@@ -6128,6 +6136,18 @@ impl App {
 
         // Drilled in: the editor owns the content area, like a settings panel.
         if settings.rss_editor_open && settings.selected_rss().is_some() {
+            if settings.rss_rules_open {
+                return column![
+                    settings_back_header(
+                        i18n::t("RSS rules").to_owned(),
+                        Message::RssRulesClose,
+                    ),
+                    self.rss_rules_page(),
+                ]
+                .spacing(6)
+                .height(Length::Fill)
+                .into();
+            }
             return column![
                 settings_back_header(i18n::t("RSS feed").to_owned(), Message::RssEditorClose),
                 scrollable(self.rss_editor_view()).height(Length::Fill),
@@ -6349,7 +6369,9 @@ impl App {
             }
         }
 
-        editor.padding([0, 10]).max_width(560.0).into()
+        // The editor page owns the full content width now; the preview list
+        // no longer needs a narrow cap.
+        editor.padding([0, 10]).into()
     }
 
     fn search_view(&self) -> Element<'_, Message> {
@@ -6431,7 +6453,7 @@ impl App {
         column.into()
     }
 
-    fn rss_rules_view(&self) -> Element<'_, Message> {
+    fn rss_rules_page(&self) -> Element<'_, Message> {
         let settings = &self.settings;
         let dim = theme::text_muted();
         let Some(row) = settings.selected_rss() else {
@@ -6470,16 +6492,6 @@ impl App {
                 .unwrap_or(0);
             let up = (index > 0).then_some(Message::RssRuleMove(index, -1));
             let down = (index + 1 < row.rules.len()).then_some(Message::RssRuleMove(index, 1));
-            let small = |label: &str, message: Message| {
-                button(text(label.to_owned()).size(11))
-                    .on_press_maybe(Some(message))
-                    .padding([2, 6])
-                    .style(|_theme: &iced::Theme, _status| button::Style {
-                        background: None,
-                        text_color: theme::text_secondary(),
-                        ..button::Style::default()
-                    })
-            };
             let mut line = column![
                 row![
                     text(format!("#{}", index + 1))
@@ -6512,23 +6524,9 @@ impl App {
                     .size(10)
                     .color(if hit > 0 { theme::primary() } else { dim })
                     .width(Length::Fixed(28.0)),
-                    button(text("↑").size(12))
-                        .on_press_maybe(up)
-                        .padding([2, 6])
-                        .style(|_theme: &iced::Theme, _status| button::Style {
-                            background: None,
-                            text_color: theme::text_secondary(),
-                            ..button::Style::default()
-                        }),
-                    button(text("↓").size(12))
-                        .on_press_maybe(down)
-                        .padding([2, 6])
-                        .style(|_theme: &iced::Theme, _status| button::Style {
-                            background: None,
-                            text_color: theme::text_secondary(),
-                            ..button::Style::default()
-                        }),
-                    small("✕", Message::RssRuleRemove(index),),
+                    icon_action(glyph::ARROW_UP, Message::RssRuleMove(index, -1), up.is_some()),
+                    icon_action(glyph::ARROW_DOWN, Message::RssRuleMove(index, 1), down.is_some()),
+                    icon_action(glyph::TRASH, Message::RssRuleRemove(index), true),
                 ]
                 .spacing(6)
                 .align_y(iced::Alignment::Center)
@@ -6588,12 +6586,12 @@ impl App {
             row![
                 action_button(i18n::t("Add rule"), Message::RssRuleAdd, true),
                 horizontal_space(),
-                action_button(i18n::t("Close"), Message::RssRulesClose, true),
             ]
             .spacing(8),
         ]
-        .spacing(10);
-        modal_panel(Modal::RssRules, body.into())
+        .spacing(10)
+        .height(Length::Fill);
+        body.into()
     }
 
     fn settings_appearance_view(&self) -> Element<'_, Message> {
@@ -6634,6 +6632,9 @@ impl App {
                 button(text(label).size(12))
                     .on_press(message)
                     .padding([6, 14])
+                    // A fixed height keeps "Dark" and "Magyar" the same size:
+                    // the row otherwise grows with the text's descenders.
+                    .height(Length::Fixed(28.0))
                     .style(move |_theme: &iced::Theme, _status| button::Style {
                         background: Some(
                             if selected {
@@ -6862,8 +6863,12 @@ impl App {
                         .on_toggle(move |value| Message::ZoneEnabled(index, value))
                         .size(14)
                         .width(Length::FillPortion(1)),
-                    button(text("×").size(14))
-                        .on_press(Message::ZoneRemove(index))
+                    button(
+                        text(glyph::CLOSE.to_string())
+                            .font(icons::solid())
+                            .size(11.0),
+                    )
+                    .on_press(Message::ZoneRemove(index))
                         .padding([2, 8])
                         .style(if selected {
                             iced::widget::button::primary
@@ -8907,8 +8912,8 @@ impl App {
                                     .size(11)
                                     .color(status_color)
                                     .width(Length::Fixed(96.0)),
-                                action_button(
-                                    "×",
+                                icon_action(
+                                    glyph::CLOSE,
                                     Message::TrackerRemoved(tracker.url.clone()),
                                     true,
                                 ),
@@ -8941,7 +8946,7 @@ impl App {
             .map(|url| {
                 row![
                     text(url).size(11).width(Length::Fill),
-                    action_button("×", Message::WebSeedRemoved(url.clone()), true),
+                    icon_action(glyph::CLOSE, Message::WebSeedRemoved(url.clone()), true),
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center)
@@ -9789,6 +9794,7 @@ fn settings_field<'a>(
             .width(Length::Fill),
     ]
     .spacing(3)
+    .width(Length::Fill)
     .into()
 }
 
@@ -10396,6 +10402,32 @@ fn detail_row<'a>(label: &'a str, value: String, dim: Color) -> Element<'a, Mess
         text(value).size(12),
     ]
     .spacing(8)
+    .into()
+}
+
+/// A borderless icon button from the bundled solid set, so the small
+/// controls share the sidebar's icon vocabulary.
+fn icon_action<'a>(glyph_char: char, message: Message, enabled: bool) -> Element<'a, Message> {
+    button(
+        text(glyph_char.to_string())
+            .font(icons::solid())
+            .size(11.0)
+            .color(if enabled {
+                theme::text_secondary()
+            } else {
+                theme::text_muted()
+            }),
+    )
+    .on_press_maybe(enabled.then_some(message))
+    .padding([3, 6])
+    .style(|_theme: &iced::Theme, status| button::Style {
+        background: match status {
+            iced::widget::button::Status::Hovered => Some(theme::surface().into()),
+            _ => None,
+        },
+        text_color: theme::text_secondary(),
+        ..button::Style::default()
+    })
     .into()
 }
 

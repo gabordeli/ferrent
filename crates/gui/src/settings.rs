@@ -3164,6 +3164,8 @@ pub struct Settings {
     pub rss_editor_open: bool,
     /// The label editor fills the content area; the list has a back arrow.
     pub labels_editor_open: bool,
+    /// The RSS rules page fills the content area (a step deeper than the feed).
+    pub rss_rules_open: bool,
     /// The notification channel editor fills the content area.
     pub notify_editor_open: bool,
     /// The watch-directory editor fills the content area.
@@ -3220,6 +3222,7 @@ impl Default for Settings {
             rss_preview_error: None,
             rss_preview_loading: false,
             rss_editor_open: false,
+            rss_rules_open: false,
             labels_editor_open: false,
             notify_editor_open: false,
             autoadd_editor_open: false,
