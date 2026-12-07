@@ -259,7 +259,11 @@ impl ColumnLayout {
     /// The persisted shape: hidden column keys and explicit widths.
     #[must_use]
     pub fn snapshot(&self) -> (Vec<String>, std::collections::BTreeMap<String, f32>) {
-        let hidden = self.hidden.iter().map(|column| column.key().to_owned()).collect();
+        let hidden = self
+            .hidden
+            .iter()
+            .map(|column| column.key().to_owned())
+            .collect();
         let widths = self
             .widths
             .iter()
@@ -269,11 +273,7 @@ impl ColumnLayout {
     }
 
     /// Applies a persisted shape; unknown keys are skipped.
-    pub fn restore(
-        &mut self,
-        hidden: &[String],
-        widths: &std::collections::BTreeMap<String, f32>,
-    ) {
+    pub fn restore(&mut self, hidden: &[String], widths: &std::collections::BTreeMap<String, f32>) {
         self.hidden = hidden
             .iter()
             .filter_map(|key| Column::from_key(key))

@@ -3043,9 +3043,9 @@ impl App {
         }
         self.active = self.page.torrents.first().map(|torrent| torrent.id);
         self.status = i18n::t_fmt(
-                    "{} selected on this page",
-                    &[&self.selected.len().to_string()],
-                );
+            "{} selected on this page",
+            &[&self.selected.len().to_string()],
+        );
         Task::none()
     }
 
@@ -4069,10 +4069,8 @@ impl App {
                     snapshot.env_locked,
                 ) {
                     Ok(()) => {
-                        self.settings.message = i18n::t_fmt(
-                            "Loaded revision {}",
-                            &[&snapshot.revision.to_string()],
-                        );
+                        self.settings.message =
+                            i18n::t_fmt("Loaded revision {}", &[&snapshot.revision.to_string()]);
                     }
                     Err(error) => self.settings.error = Some(error),
                 }
@@ -4529,7 +4527,8 @@ impl App {
         });
         // `opaque` keeps the wheel from reaching the table behind the modal
         // once the panel's own scrollable is at its end.
-        iced::widget::opaque(mouse_area(layer).on_press(Message::ModalBackdrop))    }
+        iced::widget::opaque(mouse_area(layer).on_press(Message::ModalBackdrop))
+    }
 
     fn settings_view(&self) -> Element<'_, Message> {
         let settings = &self.settings;
@@ -4548,7 +4547,11 @@ impl App {
                 .spacing(2),
                 vertical_space(),
                 if settings.loading {
-                    Element::from(text(i18n::t("loading…")).size(11).color(theme::text_muted()))
+                    Element::from(
+                        text(i18n::t("loading…"))
+                            .size(11)
+                            .color(theme::text_muted()),
+                    )
                 } else {
                     Element::from(text("").size(1))
                 },
@@ -4578,14 +4581,12 @@ impl App {
             Tab::Connection | Tab::Session | Tab::Scheduler | Tab::Appearance
         ) {
             // Bottom padding keeps the last field off the scroll edge.
-            scrollable(
-                container(body).padding(iced::Padding {
-                    top: 0.0,
-                    right: 0.0,
-                    bottom: 12.0,
-                    left: 0.0,
-                }),
-            )
+            scrollable(container(body).padding(iced::Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 12.0,
+                left: 0.0,
+            }))
             .height(Length::Fill)
             .into()
         } else {
@@ -5044,11 +5045,9 @@ impl App {
             .into();
         }
 
-        column![
-            scrollable(column![list, scan_row].spacing(12)).height(Length::Fill),
-        ]
-        .height(Length::Fill)
-        .into()
+        column![scrollable(column![list, scan_row].spacing(12)).height(Length::Fill),]
+            .height(Length::Fill)
+            .into()
     }
 
     fn auto_add_editor_view(&self) -> Element<'_, Message> {
@@ -5270,11 +5269,9 @@ impl App {
             .into();
         }
 
-        column![
-            scrollable(column![list, runs_section].spacing(12)).height(Length::Fill),
-        ]
-        .height(Length::Fill)
-        .into()
+        column![scrollable(column![list, runs_section].spacing(12)).height(Length::Fill),]
+            .height(Length::Fill)
+            .into()
     }
 
     fn hook_editor_view(&self) -> Element<'_, Message> {
@@ -5716,9 +5713,7 @@ impl App {
 
         let channel_open = settings.notify_editor_open
             && (notify.selected(settings.notify_selected).is_some()
-                || notify
-                    .selected_telegram(settings.notify_telegram)
-                    .is_some());
+                || notify.selected_telegram(settings.notify_telegram).is_some());
         if channel_open {
             let title = notify
                 .selected(settings.notify_selected)
@@ -5803,13 +5798,10 @@ impl App {
         .spacing(8)
         .align_y(iced::Alignment::Center);
 
-        column![
-            scrollable(page).height(Length::Fill),
-            status_row,
-        ]
-        .spacing(8)
-        .height(Length::Fill)
-        .into()
+        column![scrollable(page).height(Length::Fill), status_row,]
+            .spacing(8)
+            .height(Length::Fill)
+            .into()
     }
 
     fn settings_users_view(&self) -> Element<'_, Message> {
@@ -6138,10 +6130,7 @@ impl App {
         if settings.rss_editor_open && settings.selected_rss().is_some() {
             if settings.rss_rules_open {
                 return column![
-                    settings_back_header(
-                        i18n::t("RSS rules").to_owned(),
-                        Message::RssRulesClose,
-                    ),
+                    settings_back_header(i18n::t("RSS rules").to_owned(), Message::RssRulesClose,),
                     self.rss_rules_page(),
                 ]
                 .spacing(6)
@@ -6524,8 +6513,16 @@ impl App {
                     .size(10)
                     .color(if hit > 0 { theme::primary() } else { dim })
                     .width(Length::Fixed(28.0)),
-                    icon_action(glyph::ARROW_UP, Message::RssRuleMove(index, -1), up.is_some()),
-                    icon_action(glyph::ARROW_DOWN, Message::RssRuleMove(index, 1), down.is_some()),
+                    icon_action(
+                        glyph::ARROW_UP,
+                        Message::RssRuleMove(index, -1),
+                        up.is_some()
+                    ),
+                    icon_action(
+                        glyph::ARROW_DOWN,
+                        Message::RssRuleMove(index, 1),
+                        down.is_some()
+                    ),
                     icon_action(glyph::TRASH, Message::RssRuleRemove(index), true),
                 ]
                 .spacing(6)
@@ -6869,12 +6866,12 @@ impl App {
                             .size(11.0),
                     )
                     .on_press(Message::ZoneRemove(index))
-                        .padding([2, 8])
-                        .style(if selected {
-                            iced::widget::button::primary
-                        } else {
-                            iced::widget::button::text
-                        }),
+                    .padding([2, 8])
+                    .style(if selected {
+                        iced::widget::button::primary
+                    } else {
+                        iced::widget::button::text
+                    }),
                 ]
                 .spacing(6)
                 .align_y(iced::Alignment::Center),
@@ -7355,8 +7352,7 @@ impl App {
         .height(Length::Fill);
 
         // Drilled in: the editor owns the content area.
-        if settings.labels_editor_open
-            && (settings.label_new || settings.label_selected.is_some())
+        if settings.labels_editor_open && (settings.label_new || settings.label_selected.is_some())
         {
             let title = if settings.label_new {
                 i18n::t("New label").to_owned()
@@ -7996,10 +7992,7 @@ impl App {
                 if !self.selected.is_empty() {
                     stack = stack.push(self.details_panel());
                 }
-                stack
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
+                stack.width(Length::Fill).height(Length::Fill).into()
             }
             View::Import => self.import_view(),
         };
@@ -10513,23 +10506,22 @@ fn settings_back_header(title: String, back: Message) -> Element<'static, Messag
 
 /// A destructive action: muted red, compact, visibly different from Save.
 fn danger_button<'a>(label: &'a str, message: Message, enabled: bool) -> Element<'a, Message> {
-    let widget =
-        button(text(label).size(12))
-            .padding([3, 10])
-            .style(|_, status| iced::widget::button::Style {
-                background: Some(match status {
-                    iced::widget::button::Status::Hovered => {
-                        iced::Color::from_rgb(0.30, 0.13, 0.14).into()
-                    }
-                    iced::widget::button::Status::Pressed => {
-                        iced::Color::from_rgb(0.36, 0.15, 0.16).into()
-                    }
-                    _ => iced::Color::from_rgb(0.20, 0.11, 0.12).into(),
-                }),
-                text_color: iced::Color::from_rgb(0.95, 0.48, 0.48),
-                border: iced::border::rounded(6),
-                ..iced::widget::button::Style::default()
-            });
+    let widget = button(text(label).size(12))
+        .padding([3, 10])
+        .style(|_, status| iced::widget::button::Style {
+            background: Some(match status {
+                iced::widget::button::Status::Hovered => {
+                    iced::Color::from_rgb(0.30, 0.13, 0.14).into()
+                }
+                iced::widget::button::Status::Pressed => {
+                    iced::Color::from_rgb(0.36, 0.15, 0.16).into()
+                }
+                _ => iced::Color::from_rgb(0.20, 0.11, 0.12).into(),
+            }),
+            text_color: iced::Color::from_rgb(0.95, 0.48, 0.48),
+            border: iced::border::rounded(6),
+            ..iced::widget::button::Style::default()
+        });
     if enabled {
         widget.on_press(message).into()
     } else {
@@ -10665,9 +10657,12 @@ fn main() -> iced::Result {
     // The window opens at the last size and place; the config is read here
     // because the window is created before the app state exists.
     let startup = GuiConfig::load(&GuiConfig::default_path()).unwrap_or_default();
-    let window_size = startup.window.as_ref().map_or(Size::new(1440.0, 900.0), |w| {
-        Size::new(w.width.max(640.0), w.height.max(480.0))
-    });
+    let window_size = startup
+        .window
+        .as_ref()
+        .map_or(Size::new(1440.0, 900.0), |w| {
+            Size::new(w.width.max(640.0), w.height.max(480.0))
+        });
     let window_position = startup
         .window
         .as_ref()
@@ -10841,4 +10836,3 @@ mod status_bar_tests {
         assert_eq!(status_numbers(true, None, 7), (0, 0, 0, 7));
     }
 }
-
