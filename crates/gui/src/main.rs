@@ -3526,7 +3526,7 @@ impl App {
                 error: None,
             })
             .collect();
-        self.server_message = "Checking servers...".to_owned();
+        self.server_message = i18n::t("Checking servers...").to_owned();
         let profiles = self.config.profiles.clone();
         Task::batch(profiles.into_iter().map(|profile| {
             let name = profile.name.clone();
@@ -4434,7 +4434,7 @@ impl App {
                 .spacing(2),
                 vertical_space(),
                 if settings.loading {
-                    Element::from(text("loading…").size(11).color(theme::text_muted()))
+                    Element::from(text(i18n::t("loading…")).size(11).color(theme::text_muted()))
                 } else {
                     Element::from(text("").size(1))
                 },
@@ -6496,11 +6496,11 @@ impl App {
         let storage = &settings.storage;
 
         let mut disks = column![row![
-            text("MOUNT")
+            text(i18n::t("MOUNT"))
                 .size(10)
                 .color(theme::text_muted())
                 .width(Length::FillPortion(4)),
-            text("FS")
+            text(i18n::t("FS"))
                 .size(10)
                 .color(theme::text_muted())
                 .width(Length::FillPortion(2)),
@@ -6587,7 +6587,7 @@ impl App {
 
         let number = |caption: &'static str, field: StorageField, width: f32| {
             column![
-                text(caption).size(10).color(theme::text_muted()),
+                text(i18n::t(caption)).size(10).color(theme::text_muted()),
                 text_input("0", storage.text(field))
                     .style(muted_input_style)
                     .padding([4, 8])
@@ -6609,15 +6609,15 @@ impl App {
                 .size(10)
                 .color(theme::text_muted())
                 .width(Length::FillPortion(6)),
-            text("LABEL")
+            text(i18n::t("LABEL"))
                 .size(10)
                 .color(theme::text_muted())
                 .width(Length::FillPortion(3)),
-            text("STAGING")
+            text(i18n::t("STAGING"))
                 .size(10)
                 .color(theme::text_muted())
                 .width(Length::FillPortion(2)),
-            text("ON")
+            text(i18n::t("ON"))
                 .size(10)
                 .color(theme::text_muted())
                 .width(Length::FillPortion(1)),
@@ -6642,7 +6642,7 @@ impl App {
                 .on_input(move |value| Message::ZonePath(index, value))
                 .width(Length::FillPortion(6));
             let label: Element<Message> = if zone.staging {
-                text("staging")
+                text(i18n::t("staging"))
                     .size(11)
                     .color(theme::text_muted())
                     .width(Length::FillPortion(3))
@@ -7594,7 +7594,7 @@ impl App {
                         glyph::HOURGLASS,
                         theme::queued(),
                         "checking",
-                        "querying the daemon…".to_owned(),
+                        i18n::t("querying the daemon…").to_owned(),
                     ),
                 };
                 let is_active = active.as_deref() == Some(row.name.as_str());
@@ -7619,7 +7619,7 @@ impl App {
                             .spacing(8)
                             .align_y(iced::Alignment::Center),
                             row![
-                                text(state).size(11).color(color),
+                                text(i18n::t(state)).size(11).color(color),
                                 text(detail).size(11).color(theme::text_secondary()),
                             ]
                             .spacing(8),
@@ -7662,27 +7662,27 @@ impl App {
                     .size(13)
                     .font(theme::semibold()),
                 row![
-                    text_input("Name", &self.fields.name)
+                    text_input(i18n::t("Name"), &self.fields.name)
                         .on_input(|value| Message::Field(Field::Name, value))
                         .width(Length::Fixed(220.0)),
-                    text_input("Server URL", &self.fields.server)
+                    text_input(i18n::t("Server URL"), &self.fields.server)
                         .on_input(|value| Message::Field(Field::Server, value))
                         .width(Length::Fill),
                 ]
                 .spacing(8),
                 row![
-                    text_input("CA certificate (PEM path)", &self.fields.ca)
+                    text_input(i18n::t("CA certificate (PEM path)"), &self.fields.ca)
                         .on_input(|value| Message::Field(Field::Ca, value))
                         .width(Length::Fill),
-                    text_input("API token", &self.fields.token)
+                    text_input(i18n::t("API token"), &self.fields.token)
                         .secure(true)
                         .on_input(|value| Message::Field(Field::Token, value))
                         .width(Length::Fixed(220.0)),
                 ]
                 .spacing(8),
                 row![
-                    button("Test & save").on_press(Message::TestServer),
-                    button("New").on_press(Message::NewServer),
+                    button(i18n::t("Test & save")).on_press(Message::TestServer),
+                    button(i18n::t("New")).on_press(Message::NewServer),
                     button(i18n::t("Refresh")).on_press(Message::OpenServers),
                 ]
                 .spacing(8),
@@ -7706,7 +7706,7 @@ impl App {
                 .size(11)
                 .color(theme::text_muted()),
             horizontal_space(),
-            button("Close").on_press(Message::CloseModal),
+            button(i18n::t("Close")).on_press(Message::CloseModal),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
@@ -7761,7 +7761,7 @@ impl App {
                     .font(iced::Font::MONOSPACE),
                 pinned,
                 row![
-                    button("Trust and connect").on_press(Message::TrustFingerprint),
+                    button(i18n::t("Trust and connect")).on_press(Message::TrustFingerprint),
                     button(i18n::t("Cancel")).on_press(Message::CancelFingerprint),
                 ]
                 .spacing(8),
@@ -8839,7 +8839,7 @@ impl App {
     fn activity_body(&self) -> Element<'_, Message> {
         let dim = theme::text_secondary();
         if self.events.is_empty() {
-            return text("No recorded events for this torrent yet.")
+            return text(i18n::t("No recorded events for this torrent yet."))
                 .size(12)
                 .color(dim)
                 .into();
@@ -8905,7 +8905,7 @@ impl App {
                 .color(theme::error())
                 .into()
         } else {
-            text("Loading…").size(12).color(dim).into()
+            text(i18n::t("Loading…")).size(12).color(dim).into()
         }
     }
 
@@ -9204,7 +9204,9 @@ fn scheduler_icon(status: Option<&ServerStatus>) -> Element<'_, Message> {
 
 fn stat_cell<'a>(label: &'a str, value: String) -> Element<'a, Message> {
     column![
-        text(label).size(10).color(theme::text_muted()),
+        text(i18n::translate(label))
+            .size(10)
+            .color(theme::text_muted()),
         text(value).size(16).font(theme::medium()),
     ]
     .spacing(2)
@@ -9757,7 +9759,7 @@ fn small_action(icon: char, label: &'static str, message: Message) -> Element<'s
                 .font(icons::solid())
                 .size(10.0)
                 .color(theme::text_secondary()),
-            text(label).size(11).color(theme::text_secondary()),
+            text(i18n::t(label)).size(11).color(theme::text_secondary()),
         ]
         .spacing(5)
         .align_y(iced::Alignment::Center),
@@ -10155,7 +10157,10 @@ fn state_style(state: ConnectionState) -> (&'static str, Color) {
 
 fn detail_row<'a>(label: &'a str, value: String, dim: Color) -> Element<'a, Message> {
     row![
-        text(label).size(11).width(Length::Fixed(84.0)).color(dim),
+        text(i18n::translate(label))
+            .size(11)
+            .width(Length::Fixed(84.0))
+            .color(dim),
         text(value).size(12),
     ]
     .spacing(8)
@@ -10163,7 +10168,7 @@ fn detail_row<'a>(label: &'a str, value: String, dim: Color) -> Element<'a, Mess
 }
 
 fn action_button<'a>(label: &'a str, message: Message, enabled: bool) -> Element<'a, Message> {
-    let button = button(text(label));
+    let button = button(text(i18n::translate(label)));
     if enabled {
         button.on_press(message).into()
     } else {
