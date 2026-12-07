@@ -233,6 +233,7 @@ impl StateMirror {
                     queue_position: _,
                     seeds,
                     peers,
+                    total_bytes,
                 } => {
                     let changed = if let Some(status) = data.torrents.get_mut(&id) {
                         let status = Arc::make_mut(status);
@@ -244,6 +245,12 @@ impl StateMirror {
                         // progress event.
                         status.seeds = seeds.max(0) as u32;
                         status.peers = peers.max(0) as u32;
+                        // A magnet is added with `0` bytes and learns its size
+                        // when the metadata arrives; without this the row keeps
+                        // showing 0 B while the pieces are already coming.
+                        if total_bytes > 0 {
+                            status.total_bytes = total_bytes;
+                        }
                         true
                     } else {
                         false
@@ -564,6 +571,7 @@ mod tests {
             queue_position: 0,
             seeds: 0,
             peers: 0,
+            total_bytes: 0,
         });
         mirror.apply(EngineEvent::StateChanged {
             id: 1,
@@ -677,6 +685,7 @@ mod tests {
             queue_position: 0,
             seeds: 0,
             peers: 0,
+            total_bytes: 0,
         });
         assert_eq!(mirror.take_dirty(), BTreeSet::from([2]));
 
@@ -699,6 +708,7 @@ mod tests {
                 queue_position: 0,
                 seeds: 0,
                 peers: 0,
+                total_bytes: 0,
             });
         }
         mirror.publish();

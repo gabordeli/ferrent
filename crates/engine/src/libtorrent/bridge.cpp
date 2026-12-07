@@ -1063,7 +1063,13 @@ rust::Vec<FfiEvent> Session::poll_events() {
                         static_cast<uint64_t>(std::max(status.download_rate, 0)),
                         static_cast<uint64_t>(std::max(status.upload_rate, 0)),
                         static_cast<int>(status.queue_position), status.num_complete,
-                        status.num_incomplete});
+                        status.num_incomplete,
+                        // A magnet has no info dict at add time, so the size
+                        // arrives with the metadata; the mirror takes it from
+                        // here instead of keeping the add-time zero.
+                        status.total_wanted > 0
+                            ? static_cast<uint64_t>(status.total_wanted)
+                            : static_cast<uint64_t>(status.total)});
                 }
             }
         } else if (auto *resume = lt::alert_cast<lt::save_resume_data_alert>(alert)) {

@@ -226,6 +226,9 @@ pub enum EngineEvent {
         seeds: i32,
         /// Connected peers (leechers), as the engine sees them.
         peers: i32,
+        /// Payload size; `0` until a magnet's metadata arrives, so the
+        /// mirror can learn it after the add asked with `0`.
+        total_bytes: u64,
     },
     Removed {
         id: TorrentId,

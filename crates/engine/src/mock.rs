@@ -99,6 +99,10 @@ impl MockEngine {
             queue_position: 0,
             seeds: 0,
             peers: 0,
+            total_bytes: self
+                .torrents
+                .get(&id)
+                .map_or(0, |status| status.total_bytes),
         });
         Ok(())
     }

@@ -73,6 +73,9 @@ pub(crate) mod ffi {
         queue_position: i32,
         seeds: i32,
         peers: i32,
+        /// Appended last so the other aggregate initializers stay valid; `0`
+        /// means "size unknown yet" (a magnet before the metadata).
+        total_bytes: u64,
     }
 
     struct FfiPieceMap {

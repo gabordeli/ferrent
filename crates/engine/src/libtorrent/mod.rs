@@ -1048,6 +1048,7 @@ fn convert_event(event: FfiEvent) -> Option<EngineEvent> {
             queue_position: event.queue_position,
             seeds: event.seeds,
             peers: event.peers,
+            total_bytes: event.total_bytes,
         }),
         3 => Some(EngineEvent::Removed { id: event.id }),
         4 => Some(EngineEvent::Finished { id: event.id }),
