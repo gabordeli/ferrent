@@ -73,9 +73,12 @@ dropped by deleting it from the branch by hand.
 
 The canonical build runs once, on GitLab:
 
-1. `release-deb` builds `ferrent` and `ferrent-gui` in the container, runs the
+1. `release-deb` first runs `packaging/apt/preflight-github.sh`, which proves
+   the token can write to the repository (a throwaway branch is created and
+   deleted), so a read-only token fails in seconds instead of after the build;
+2. `release-deb` builds `ferrent` and `ferrent-gui` in the container, runs the
    container test, and publishes them to the GitLab generic registry;
-2. `packaging/apt/publish-github-release.sh` attaches the same files to the
+3. `packaging/apt/publish-github-release.sh` attaches the same files to the
    GitHub release (`GITHUB_RELEASE_TOKEN` CI variable, Contents: read/write and
    Actions: read/write) and dispatches the signing workflow once the uploads
    are done.

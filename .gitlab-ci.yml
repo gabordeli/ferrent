@@ -220,6 +220,10 @@ release-deb:
     - if: '($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]/'
   script:
+    # Fail in seconds, not after the 40-minute build, when the token in
+    # GITHUB_RELEASE_TOKEN cannot write to the GitHub release (v1.3.0: 403
+    # at the publish).
+    - packaging/apt/preflight-github.sh
     - packaging/debian/version.sh --self-test
     - if [ -n "${RELEASE_COMMIT:-}" ]; then git fetch -q origin && git checkout -q "$RELEASE_COMMIT"; fi
     - tag="${RELEASE_TAG:-$CI_COMMIT_TAG}"
