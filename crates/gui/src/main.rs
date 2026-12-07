@@ -74,6 +74,17 @@ impl Default for Fields {
 }
 
 impl Fields {
+    /// The Add-server form starts empty: the active profile's values would
+    /// read as a pre-filled suggestion and hide that a new name is needed.
+    fn blank() -> Self {
+        Self {
+            name: String::new(),
+            server: String::new(),
+            ca: String::new(),
+            token: String::new(),
+        }
+    }
+
     fn from_profile(profile: &ServerProfile) -> Self {
         Self {
             name: profile.name.clone(),
@@ -419,7 +430,12 @@ enum Message {
     SelectServer(usize),
     ConnectServer(String),
     DeleteServer(String),
+    ServerDeleteConfirmed,
+    ServerDeleteCancel,
+    OpenActiveServer,
+    ServerEditorBack,
     NewServer,
+    ServerSave,
     TestServer,
     ServerTested {
         profile: ServerProfile,
@@ -486,6 +502,7 @@ enum Flag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Modal {
     Servers,
+    DeleteServer,
     Settings,
     AddTorrent,
     Remove,
@@ -499,6 +516,7 @@ impl Modal {
     fn title(self) -> &'static str {
         match self {
             Self::Servers => i18n::t("Servers"),
+            Self::DeleteServer => i18n::t("Delete server"),
             Self::Settings => i18n::t("Settings"),
             Self::AddTorrent => i18n::t("Add torrent"),
             Self::Remove => i18n::t("Remove torrents"),
@@ -512,6 +530,7 @@ impl Modal {
     fn size(self) -> (f32, f32) {
         match self {
             Self::Servers => (880.0, 620.0),
+            Self::DeleteServer => (460.0, 230.0),
             Self::Settings => (settings::MODAL_WIDTH, settings::MODAL_HEIGHT),
             Self::AddTorrent => (620.0, 470.0),
             Self::Remove => (480.0, 260.0),
@@ -585,6 +604,15 @@ struct App {
     settings: Settings,
     settings_request: u64,
     server_rows: Vec<ServerRow>,
+    /// The Servers modal shows the profile editor instead of the list.
+    server_editor: bool,
+    /// The open editor creates a profile (Save inserts; no Delete).
+    server_editor_new: bool,
+    /// Profile awaiting the delete confirmation.
+    server_delete: Option<String>,
+    /// Server URL and fingerprint of the last successful Test, so Save can
+    /// pin it without a second handshake.
+    server_test_fingerprint: Option<(String, String)>,
     server_testing: bool,
     server_message: String,
     server_status: Option<ServerStatus>,
@@ -655,7 +683,7 @@ impl Default for App {
             .map(Fields::from_profile)
             .unwrap_or_default();
         if selected.is_none() && status == "Not connected" {
-            status = "No profiles yet; fill in the fields and save".to_owned();
+            status = "No profiles yet; add one in Servers".to_owned();
         }
 
         let mut columns = table::ColumnLayout::new();
@@ -717,6 +745,10 @@ impl Default for App {
             settings: Settings::default(),
             settings_request: 0,
             server_rows: Vec::new(),
+            server_editor: false,
+            server_editor_new: false,
+            server_delete: None,
+            server_test_fingerprint: None,
             server_testing: false,
             server_message: String::new(),
             server_status: None,
@@ -1356,7 +1388,7 @@ impl App {
                 }
                 iced::window::get_oldest().and_then(iced::window::gain_focus)
             }
-            Message::OpenServers => self.open_servers(),
+            Message::OpenServers => self.open_servers_list(),
             Message::OpenSettings => self.open_settings(),
             Message::OpenScheduler => {
                 self.settings.tab = Tab::Scheduler;
@@ -2354,10 +2386,13 @@ impl App {
                         }
                     }
                 }
-                if self
-                    .server_rows
-                    .iter()
-                    .all(|row| row.status.is_some() || row.error.is_some())
+                // The editor keeps its own verdict (saved, test result); the
+                // list only drops the "checking" line once every row answered.
+                if !self.server_editor
+                    && self
+                        .server_rows
+                        .iter()
+                        .all(|row| row.status.is_some() || row.error.is_some())
                 {
                     self.server_message.clear();
                 }
@@ -2366,18 +2401,61 @@ impl App {
             Message::SelectServer(index) => {
                 if let Some(profile) = self.config.profiles.get(index) {
                     self.fields = Fields::from_profile(profile);
-                    self.server_message = format!("Editing {}", profile.name);
+                    self.server_editor = true;
+                    self.server_editor_new = false;
+                    self.server_message.clear();
                 }
                 Task::none()
             }
             Message::ConnectServer(name) => self.connect_server(&name),
-            Message::DeleteServer(name) => self.delete_server(&name),
-            Message::NewServer => {
-                self.fields = Fields::default();
-                self.fields.name = "new".to_owned();
-                self.server_message = "New profile".to_owned();
+            Message::DeleteServer(name) => {
+                self.server_delete = Some(name);
+                self.open_modal(Modal::DeleteServer);
                 Task::none()
             }
+            Message::ServerDeleteConfirmed => {
+                let Some(name) = self.server_delete.take() else {
+                    return Task::none();
+                };
+                let removed = self.delete_server(&name);
+                // Back to the list; the remaining rows keep their last probe.
+                self.server_editor = false;
+                self.open_modal(Modal::Servers);
+                removed
+            }
+            Message::ServerDeleteCancel => {
+                self.server_delete = None;
+                self.open_modal(Modal::Servers);
+                Task::none()
+            }
+            Message::OpenActiveServer => {
+                let active = self.config.active.clone();
+                let index = self
+                    .config
+                    .profiles
+                    .iter()
+                    .position(|profile| active.as_deref() == Some(profile.name.as_str()));
+                if let Some(index) = index {
+                    self.fields = Fields::from_profile(&self.config.profiles[index]);
+                    self.server_editor = true;
+                    self.server_editor_new = false;
+                }
+                self.open_servers()
+            }
+            Message::ServerEditorBack => {
+                self.server_editor = false;
+                self.server_message.clear();
+                Task::none()
+            }
+            Message::NewServer => {
+                self.fields = Fields::blank();
+                self.server_editor = true;
+                self.server_editor_new = true;
+                self.server_test_fingerprint = None;
+                self.server_message.clear();
+                Task::none()
+            }
+            Message::ServerSave => self.save_server(),
             Message::TestServer => self.test_server(),
             Message::ServerTested {
                 profile,
@@ -3624,6 +3702,13 @@ impl App {
         self.request_page(0)
     }
 
+    /// The Servers entry points and Refresh land on the list, not on an
+    /// editor left open from an earlier visit.
+    fn open_servers_list(&mut self) -> Task<Message> {
+        self.server_editor = false;
+        self.open_servers()
+    }
+
     fn open_servers(&mut self) -> Task<Message> {
         self.open_modal(Modal::Servers);
         self.server_rows = self
@@ -3637,7 +3722,11 @@ impl App {
                 error: None,
             })
             .collect();
-        self.server_message = i18n::t("Checking servers...").to_owned();
+        // The list says what it is doing; the editor keeps its own verdict
+        // (saved, tested) instead of being overwritten by the probe.
+        if !self.server_editor {
+            self.server_message = i18n::t("Checking servers...").to_owned();
+        }
         let profiles = self.config.profiles.clone();
         Task::batch(profiles.into_iter().map(|profile| {
             let name = profile.name.clone();
@@ -3657,7 +3746,7 @@ impl App {
         if let Err(error) = self.config.save(&self.config_path) {
             self.server_message = format!("Cannot save config: {error}");
         } else {
-            self.server_message = format!("Deleted {name}");
+            self.server_message = i18n::t_fmt("Deleted {}", &[name]);
         }
         self.server_rows.retain(|row| row.name != name);
         Task::none()
@@ -3682,6 +3771,7 @@ impl App {
             }
         };
         self.server_testing = true;
+        self.server_test_fingerprint = None;
         self.server_message = format!("Testing {}...", profile.server);
         Task::perform(
             async move { (profile, fingerprint, connection::probe(&config).await) },
@@ -3693,30 +3783,18 @@ impl App {
         )
     }
 
+    /// Test is read-only: one handshake, one GetStatus, no config write. The
+    /// fingerprint is kept for Save, so a good test can still pin it.
     fn server_tested(
         &mut self,
-        mut profile: ServerProfile,
+        profile: ServerProfile,
         fingerprint: String,
         result: Result<ServerStatus, String>,
     ) -> Task<Message> {
         self.server_testing = false;
         match result {
             Ok(status) => {
-                if profile
-                    .fingerprint
-                    .as_deref()
-                    .is_some_and(|expected| expected != fingerprint)
-                {
-                    self.server_message =
-                        "Certificate changed; the pinned fingerprint differs".to_owned();
-                    return Task::none();
-                }
-                profile.fingerprint = Some(fingerprint);
-                self.config.upsert(profile.clone());
-                if let Err(error) = self.config.save(&self.config_path) {
-                    self.server_message = format!("Cannot save config: {error}");
-                    return Task::none();
-                }
+                self.server_test_fingerprint = Some((profile.server.clone(), fingerprint));
                 if let Some(row) = self
                     .server_rows
                     .iter_mut()
@@ -3724,18 +3802,11 @@ impl App {
                 {
                     row.status = Some(status);
                     row.error = None;
-                } else {
-                    self.server_rows.push(ServerRow {
-                        name: profile.name.clone(),
-                        server: profile.server.clone(),
-                        status: Some(status),
-                        error: None,
-                    });
                 }
-                self.server_message = format!("Saved and connected to {}", profile.name);
+                self.server_message = i18n::t_fmt("Test passed: {}", &[profile.server.as_str()]);
             }
             Err(error) => {
-                self.server_message = format!("Test failed: {error}");
+                self.server_message = i18n::t_fmt("Test failed: {}", &[error.as_str()]);
                 if let Some(row) = self
                     .server_rows
                     .iter_mut()
@@ -3747,6 +3818,61 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn save_server(&mut self) -> Task<Message> {
+        if self.fields.name.trim().is_empty() {
+            self.server_message = i18n::t("Profile name is required").to_owned();
+            return Task::none();
+        }
+        if self.fields.token.trim().is_empty() {
+            self.server_message = i18n::t("API token is required").to_owned();
+            return Task::none();
+        }
+        let mut profile = self.current_profile();
+        if profile.server.is_empty() || profile.ca.as_os_str().is_empty() {
+            self.server_message = i18n::t("Server URL and CA path are required").to_owned();
+            return Task::none();
+        }
+        // Only a test of this exact URL pins the new fingerprint; otherwise
+        // keep the pin the profile already had.
+        let tested = self
+            .server_test_fingerprint
+            .as_ref()
+            .filter(|(url, _)| url == &profile.server)
+            .map(|(_, fingerprint)| fingerprint.clone());
+        profile.fingerprint = tested.or_else(|| {
+            self.config
+                .profile(&profile.name)
+                .and_then(|saved| saved.fingerprint.clone())
+        });
+        self.config.upsert(profile.clone());
+        if let Err(error) = self.config.save(&self.config_path) {
+            self.server_message = format!("Cannot save config: {error}");
+            return Task::none();
+        }
+        if let Some(row) = self
+            .server_rows
+            .iter_mut()
+            .find(|row| row.name == profile.name)
+        {
+            row.server = profile.server.clone();
+        } else {
+            self.server_rows.push(ServerRow {
+                name: profile.name.clone(),
+                server: profile.server.clone(),
+                status: None,
+                error: None,
+            });
+        }
+        self.server_message = i18n::t_fmt("Saved {}", &[profile.name.as_str()]);
+        self.server_editor_new = false;
+        let config = ServerConfig::from(&profile);
+        let name = profile.name.clone();
+        Task::perform(
+            async move { (name, connection::probe(&config).await) },
+            |(name, result)| Message::ServerStatus(name, result),
+        )
     }
 
     fn key_pressed(&mut self, key: Key, modifiers: Modifiers) -> Task<Message> {
@@ -3877,6 +4003,7 @@ impl App {
         };
         let (panel, size) = match modal {
             Modal::Servers => (self.server_manager_view(), modal.size()),
+            Modal::DeleteServer => (self.delete_server_view(), modal.size()),
             Modal::Settings => (self.settings_view(), modal.size()),
             Modal::AddTorrent => (self.add_torrent_view(), modal.size()),
             Modal::Remove => (self.remove_view(), modal.size()),
@@ -7773,6 +7900,9 @@ impl App {
     }
 
     fn server_manager_view(&self) -> Element<'_, Message> {
+        if self.server_editor {
+            return self.server_editor_view();
+        }
         let active = self.config.active.clone();
         let rows: Vec<Element<Message>> = self
             .server_rows
@@ -7836,8 +7966,8 @@ impl App {
                             if is_active { "Reconnect" } else { "Connect" },
                             Message::ConnectServer(row.name.clone()),
                         ),
-                        small_action(glyph::EDIT, "Edit", Message::SelectServer(index),),
-                        small_action(
+                        small_action(glyph::EDIT, "Edit", Message::SelectServer(index)),
+                        small_danger(
                             glyph::TRASH,
                             "Delete",
                             Message::DeleteServer(row.name.clone()),
@@ -7861,70 +7991,147 @@ impl App {
             })
             .collect();
 
-        let form = container(
-            column![
-                text(i18n::t("Add / edit server"))
-                    .size(13)
-                    .font(theme::semibold()),
-                row![
-                    text_input(i18n::t("Name"), &self.fields.name)
-                        .on_input(|value| Message::Field(Field::Name, value))
-                        .width(Length::Fixed(220.0)),
-                    text_input(i18n::t("Server URL"), &self.fields.server)
-                        .on_input(|value| Message::Field(Field::Server, value))
-                        .width(Length::Fill),
-                ]
-                .spacing(8),
-                row![
-                    text_input(i18n::t("CA certificate (PEM path)"), &self.fields.ca)
-                        .on_input(|value| Message::Field(Field::Ca, value))
-                        .width(Length::Fill),
-                    text_input(i18n::t("API token"), &self.fields.token)
-                        .secure(true)
-                        .on_input(|value| Message::Field(Field::Token, value))
-                        .width(Length::Fixed(220.0)),
-                ]
-                .spacing(8),
-                row![
-                    button(i18n::t("Test & save")).on_press(Message::TestServer),
-                    button(i18n::t("New")).on_press(Message::NewServer),
-                    button(i18n::t("Refresh")).on_press(Message::OpenServers),
-                ]
-                .spacing(8),
-            ]
-            .spacing(8),
-        )
-        .padding(10)
-        .width(Length::Fill)
-        .style(|_theme: &iced::Theme| container::Style {
-            background: Some(theme::bg_secondary().into()),
-            border: iced::Border {
-                color: theme::border(),
-                width: 1.0,
-                radius: 5.0.into(),
-            },
-            ..container::Style::default()
-        });
-
         let footer = row![
             text(&self.server_message)
                 .size(11)
-                .color(theme::text_muted()),
-            horizontal_space(),
-            button(i18n::t("Close")).on_press(Message::CloseModal),
+                .color(theme::text_muted())
+                .width(Length::Fill),
+            small_action(glyph::REFRESH, "Refresh", Message::OpenServers),
+            action_button(i18n::t("Add"), Message::NewServer, true),
+            action_button(i18n::t("Close"), Message::CloseModal, true),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+
+        let mut list = WidgetColumn::with_children(rows).spacing(4);
+        if self.server_rows.is_empty() {
+            list = list.push(
+                text(i18n::t("No saved servers yet; add one below."))
+                    .size(11)
+                    .color(theme::text_muted()),
+            );
+        }
+        let body = column![scrollable(list).height(Length::Fill), footer,]
+            .spacing(10)
+            .height(Length::Fill);
+
+        modal_panel(Modal::Servers, body.into())
+    }
+
+    /// The profile editor fills the modal body, like a drilled-in settings
+    /// page; the list stays one back arrow away.
+    fn server_editor_view(&self) -> Element<'_, Message> {
+        let dim = theme::text_muted();
+        let title = if self.server_editor_new {
+            i18n::t("Add server")
+        } else {
+            i18n::t("Edit server")
+        }
+        .to_owned();
+        let delete: Element<Message> = if self.server_editor_new {
+            text("").size(1).into()
+        } else {
+            danger_button(
+                i18n::t("Delete"),
+                Message::DeleteServer(self.fields.name.clone()),
+                !self.fields.name.trim().is_empty(),
+            )
+        };
+        let test_label = if self.server_testing {
+            "Testing…"
+        } else {
+            "Test"
+        };
+        let footer = row![
+            delete,
+            text(&self.server_message)
+                .size(11)
+                .color(dim)
+                .width(Length::Fill),
+            small_action(glyph::CHECK, test_label, Message::TestServer),
+            action_button(i18n::t("Save"), Message::ServerSave, !self.server_testing),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
 
         let body = column![
-            scrollable(WidgetColumn::with_children(rows).spacing(4)).height(Length::Fill),
-            form,
+            settings_back_header(title, Message::ServerEditorBack),
+            scrollable(
+                column![
+                    row![
+                        container(server_field(
+                            "Name",
+                            "name",
+                            &self.fields.name,
+                            false,
+                            |value| Message::Field(Field::Name, value),
+                        ))
+                        .width(Length::Fixed(220.0)),
+                        server_field(
+                            "Server URL",
+                            "https://host:50051",
+                            &self.fields.server,
+                            false,
+                            |value| Message::Field(Field::Server, value),
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        server_field(
+                            "CA certificate (PEM path)",
+                            "~/.config/ferrent/certs/host.pem",
+                            &self.fields.ca,
+                            false,
+                            |value| Message::Field(Field::Ca, value),
+                        ),
+                        container(server_field(
+                            "API token",
+                            "",
+                            &self.fields.token,
+                            true,
+                            |value| Message::Field(Field::Token, value),
+                        ))
+                        .width(Length::Fixed(220.0)),
+                    ]
+                    .spacing(8),
+                    text(i18n::t(
+                        "Test checks the handshake without writing the profile; Save stores the pinned certificate."
+                    ))
+                    .size(10)
+                    .color(dim),
+                ]
+                .spacing(10),
+            )
+            .height(Length::Fill),
             footer,
         ]
-        .spacing(10)
+        .spacing(6)
         .height(Length::Fill);
 
         modal_panel(Modal::Servers, body.into())
+    }
+
+    /// A second modal on top of the Servers one: the profile is cheap to
+    /// recreate, but deleting the wrong row silently is still a surprise.
+    fn delete_server_view(&self) -> Element<'_, Message> {
+        let name = self.server_delete.clone().unwrap_or_default();
+        let body = column![
+            text(i18n::t_fmt("Delete {}?", &[&name])).size(13),
+            text(i18n::t(
+                "The torrents stay on the daemon; only this client profile is removed."
+            ))
+            .size(11)
+            .color(theme::text_muted()),
+            row![
+                horizontal_space(),
+                action_button(i18n::t("Cancel"), Message::ServerDeleteCancel, true),
+                danger_button(i18n::t("Delete"), Message::ServerDeleteConfirmed, true,),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(10);
+        modal_panel(Modal::DeleteServer, body.into())
     }
 
     fn fingerprint_view(&self) -> Element<'_, Message> {
@@ -9149,7 +9356,9 @@ impl App {
                     8.0,
                 ),
                 text(label).size(11).color(color),
-                text(server).size(11).color(theme::text_secondary()),
+                mouse_area(text(server).size(11).color(theme::text_secondary()))
+                    .on_press(Message::OpenActiveServer)
+                    .interaction(mouse::Interaction::Pointer),
                 text(self.actor_line()).size(11).color(theme::text_muted()),
                 text(
                     self.notice
@@ -9983,6 +10192,30 @@ fn modal_panel<'a>(modal: Modal, body: Element<'a, Message>) -> Element<'a, Mess
     .into()
 }
 
+/// One labelled field of the server profile editor, in the settings density.
+fn server_field<'a>(
+    label: &'a str,
+    placeholder: &'a str,
+    value: &'a str,
+    secure: bool,
+    message: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    column![
+        text(i18n::translate(label))
+            .size(11)
+            .color(theme::text_muted()),
+        text_input(placeholder, value)
+            .style(muted_input_style)
+            .padding([4, 8])
+            .size(12)
+            .secure(secure)
+            .on_input(message)
+            .width(Length::Fill),
+    ]
+    .spacing(2)
+    .into()
+}
+
 fn small_action(icon: char, label: &'static str, message: Message) -> Element<'static, Message> {
     button(
         row![
@@ -10001,6 +10234,32 @@ fn small_action(icon: char, label: &'static str, message: Message) -> Element<'s
         background: Some(theme::bg().into()),
         border: iced::Border {
             color: theme::border(),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..button::Style::default()
+    })
+    .into()
+}
+
+/// The row-level delete: same compact footprint as `small_action`, but red so
+/// it reads as destructive before the confirmation modal is opened.
+fn small_danger(icon: char, label: &'static str, message: Message) -> Element<'static, Message> {
+    let accent = iced::Color::from_rgb(0.95, 0.48, 0.48);
+    button(
+        row![
+            text(icon).font(icons::solid()).size(10.0).color(accent),
+            text(i18n::t(label)).size(11).color(accent),
+        ]
+        .spacing(5)
+        .align_y(iced::Alignment::Center),
+    )
+    .on_press(message)
+    .padding([4, 8])
+    .style(|_theme: &iced::Theme, _status| button::Style {
+        background: Some(iced::Color::from_rgb(0.20, 0.11, 0.12).into()),
+        border: iced::Border {
+            color: iced::Color::from_rgb(0.42, 0.20, 0.21),
             width: 1.0,
             radius: 4.0.into(),
         },
@@ -10822,6 +11081,17 @@ mod status_bar_tests {
             !offers_select_all(916, 100, 916),
             "the offer retires once every match is selected"
         );
+    }
+
+    #[test]
+    fn the_add_server_form_starts_empty() {
+        // The editor used to open with the active profile's values, which read
+        // as a prefilled suggestion and hid that a new name was needed.
+        let fields = Fields::blank();
+        assert!(fields.name.is_empty());
+        assert!(fields.server.is_empty());
+        assert!(fields.ca.is_empty());
+        assert!(fields.token.is_empty());
     }
 
     #[test]
