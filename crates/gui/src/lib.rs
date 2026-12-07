@@ -7,6 +7,7 @@ pub mod i18n;
 pub mod icons;
 pub mod import;
 pub mod instance;
+pub mod scan;
 pub mod search;
 pub mod settings;
 pub mod table;

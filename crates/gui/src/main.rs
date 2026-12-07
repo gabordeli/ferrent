@@ -20,6 +20,7 @@ use ferrent_gui::i18n;
 use ferrent_gui::icons::{self, glyph};
 use ferrent_gui::import;
 use ferrent_gui::instance;
+use ferrent_gui::scan;
 use ferrent_gui::search::{self, Hit, SearchState};
 use ferrent_gui::settings::{
     self, ConfigField, DigestField, DiskRow, HookEvent, HookField, LabelField, RssField,
@@ -136,6 +137,15 @@ struct PendingPin {
     fingerprint: String,
     profile_name: String,
     expected: Option<String>,
+}
+
+/// The Add page's LAN search: one sweep at a time, results kept until the
+/// next sweep so the user can compare them.
+#[derive(Default)]
+struct ScanState {
+    running: bool,
+    hits: Vec<scan::Hit>,
+    message: String,
 }
 
 #[derive(Clone)]
@@ -437,6 +447,9 @@ enum Message {
     NewServer,
     ServerSave,
     TestServer,
+    ScanStart,
+    ScanDone(Result<Vec<scan::Hit>, String>),
+    ScanUse(usize),
     ServerTested {
         profile: ServerProfile,
         fingerprint: String,
@@ -613,6 +626,8 @@ struct App {
     /// Server URL and fingerprint of the last successful Test, so Save can
     /// pin it without a second handshake.
     server_test_fingerprint: Option<(String, String)>,
+    /// LAN search on the Add page.
+    scan: ScanState,
     server_testing: bool,
     server_message: String,
     server_status: Option<ServerStatus>,
@@ -749,6 +764,7 @@ impl Default for App {
             server_editor_new: false,
             server_delete: None,
             server_test_fingerprint: None,
+            scan: ScanState::default(),
             server_testing: false,
             server_message: String::new(),
             server_status: None,
@@ -2457,6 +2473,9 @@ impl App {
             }
             Message::ServerSave => self.save_server(),
             Message::TestServer => self.test_server(),
+            Message::ScanStart => self.start_scan(),
+            Message::ScanDone(result) => self.scan_done(result),
+            Message::ScanUse(index) => self.use_scan_hit(index),
             Message::ServerTested {
                 profile,
                 fingerprint,
@@ -3873,6 +3892,61 @@ impl App {
             async move { (name, connection::probe(&config).await) },
             |(name, result)| Message::ServerStatus(name, result),
         )
+    }
+
+    fn start_scan(&mut self) -> Task<Message> {
+        if self.scan.running {
+            return Task::none();
+        }
+        self.scan.running = true;
+        self.scan.hits.clear();
+        self.scan.message = i18n::t("Scanning the local network…").to_owned();
+        Task::perform(scan::scan(), Message::ScanDone)
+    }
+
+    fn scan_done(&mut self, result: Result<Vec<scan::Hit>, String>) -> Task<Message> {
+        self.scan.running = false;
+        match result {
+            Ok(hits) => {
+                // A daemon that already has a profile is not a discovery.
+                self.scan.hits = hits
+                    .into_iter()
+                    .filter(|hit| {
+                        !self.config.profiles.iter().any(|profile| {
+                            profile.server.trim_end_matches('/') == hit.url().trim_end_matches('/')
+                        })
+                    })
+                    .collect();
+                self.scan.message = if self.scan.hits.is_empty() {
+                    i18n::t("No new server answered on the local network.").to_owned()
+                } else {
+                    i18n::t_fmt("{} server(s) found", &[&self.scan.hits.len().to_string()])
+                };
+            }
+            Err(error) => {
+                self.scan.message = i18n::t_fmt("Scan failed: {}", &[error.as_str()]);
+            }
+        }
+        Task::none()
+    }
+
+    fn use_scan_hit(&mut self, index: usize) -> Task<Message> {
+        let Some(hit) = self.scan.hits.get(index).cloned() else {
+            return Task::none();
+        };
+        let name = hit.profile_name();
+        let path = scan::certificate_path(&name);
+        match scan::save_certificate(&path, &hit.der) {
+            Ok(()) => {
+                self.fields.name = name;
+                self.fields.server = hit.url();
+                self.fields.ca = path.display().to_string();
+                self.scan.message =
+                    i18n::t_fmt("Certificate saved to {}", &[&path.display().to_string()]);
+            }
+            Err(error) => self.scan.message = error,
+        }
+        Task::none()
     }
 
     fn key_pressed(&mut self, key: Key, modifiers: Modifiers) -> Task<Message> {
@@ -8054,61 +8128,125 @@ impl App {
         .spacing(8)
         .align_y(iced::Alignment::Center);
 
+        let mut form = column![
+            row![
+                container(server_field(
+                    "Name",
+                    "name",
+                    &self.fields.name,
+                    false,
+                    |value| Message::Field(Field::Name, value),
+                ))
+                .width(Length::Fixed(220.0)),
+                server_field(
+                    "Server URL",
+                    "https://host:50051",
+                    &self.fields.server,
+                    false,
+                    |value| Message::Field(Field::Server, value),
+                ),
+            ]
+            .spacing(8),
+            row![
+                server_field(
+                    "CA certificate (PEM path)",
+                    "~/.config/ferrent/certs/host.pem",
+                    &self.fields.ca,
+                    false,
+                    |value| Message::Field(Field::Ca, value),
+                ),
+                container(server_field(
+                    "API token",
+                    "",
+                    &self.fields.token,
+                    true,
+                    |value| Message::Field(Field::Token, value),
+                ))
+                .width(Length::Fixed(220.0)),
+            ]
+            .spacing(8),
+            text(i18n::t(
+                "Test checks the handshake without writing the profile; Save stores the pinned certificate."
+            ))
+            .size(10)
+            .color(dim),
+        ]
+        .spacing(10);
+        // Discovery belongs to the Add page: an existing profile is edited,
+        // not searched for.
+        if self.server_editor_new {
+            form = form.push(self.scan_view());
+        }
         let body = column![
             settings_back_header(title, Message::ServerEditorBack),
-            scrollable(
-                column![
-                    row![
-                        container(server_field(
-                            "Name",
-                            "name",
-                            &self.fields.name,
-                            false,
-                            |value| Message::Field(Field::Name, value),
-                        ))
-                        .width(Length::Fixed(220.0)),
-                        server_field(
-                            "Server URL",
-                            "https://host:50051",
-                            &self.fields.server,
-                            false,
-                            |value| Message::Field(Field::Server, value),
-                        ),
-                    ]
-                    .spacing(8),
-                    row![
-                        server_field(
-                            "CA certificate (PEM path)",
-                            "~/.config/ferrent/certs/host.pem",
-                            &self.fields.ca,
-                            false,
-                            |value| Message::Field(Field::Ca, value),
-                        ),
-                        container(server_field(
-                            "API token",
-                            "",
-                            &self.fields.token,
-                            true,
-                            |value| Message::Field(Field::Token, value),
-                        ))
-                        .width(Length::Fixed(220.0)),
-                    ]
-                    .spacing(8),
-                    text(i18n::t(
-                        "Test checks the handshake without writing the profile; Save stores the pinned certificate."
-                    ))
-                    .size(10)
-                    .color(dim),
-                ]
-                .spacing(10),
-            )
-            .height(Length::Fill),
+            scrollable(form).height(Length::Fill),
             footer,
         ]
         .spacing(6)
         .height(Length::Fill);
 
         modal_panel(Modal::Servers, body.into())
+    }
+
+    /// The Add page's LAN search: one button, one result list, and a row that
+    /// fills the form (including the downloaded certificate).
+    fn scan_view(&self) -> Element<'_, Message> {
+        let dim = theme::text_muted();
+        let scan = &self.scan;
+        let button_label = if scan.running {
+            "Scanning…"
+        } else {
+            "Scan the network"
+        };
+        let mut block = column![
+            row![
+                small_action(glyph::GLOBE, button_label, Message::ScanStart),
+                text(if scan.message.is_empty() {
+                    " ".to_owned()
+                } else {
+                    scan.message.clone()
+                })
+                .size(10)
+                .color(dim),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(4);
+        let rows: Vec<Element<Message>> = scan
+            .hits
+            .iter()
+            .enumerate()
+            .map(|(index, hit)| {
+                row![
+                    text(hit.addr.to_string()).size(11),
+                    text(short_fingerprint(&hit.fingerprint))
+                        .size(10)
+                        .color(dim),
+                    horizontal_space(),
+                    small_action(glyph::PLUS, "Use", Message::ScanUse(index)),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center)
+                .into()
+            })
+            .collect();
+        if !rows.is_empty() {
+            block = block.push(WidgetColumn::with_children(rows).spacing(2));
+        }
+        container(block)
+            .padding(8)
+            .width(Length::Fill)
+            .style(|_theme: &iced::Theme| container::Style {
+                background: Some(theme::bg_secondary().into()),
+                border: iced::Border {
+                    color: theme::border(),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// A second modal on top of the Servers one: the profile is cheap to
@@ -10048,6 +10186,21 @@ fn fingerprint_display(fingerprint: &str) -> String {
     } else {
         fingerprint.to_owned()
     }
+}
+
+/// `ED:19:1C:9D:…:3D:50`: the first four and last two groups are enough to
+/// line a scan hit up with the pin dialog; the full value stays in the profile.
+fn short_fingerprint(fingerprint: &str) -> String {
+    let groups: Vec<&str> = fingerprint.split(':').collect();
+    if groups.len() < 8 {
+        return fingerprint.to_owned();
+    }
+    format!(
+        "{}:…:{}:{}",
+        groups[..4].join(":"),
+        groups[groups.len() - 2],
+        groups[groups.len() - 1]
+    )
 }
 
 fn muted_input_style(theme_: &iced::Theme, status: text_input::Status) -> text_input::Style {
