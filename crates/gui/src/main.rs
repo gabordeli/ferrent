@@ -2863,7 +2863,7 @@ impl App {
                 self.selected.insert(id);
                 self.selected_torrents.insert(id, torrent);
                 self.active = Some(id);
-                self.status = format!("{} selected", self.selected.len());
+                self.status = i18n::t_fmt("{} selected", &[&self.selected.len().to_string()]);
                 return;
             }
         }
@@ -2885,7 +2885,7 @@ impl App {
             self.selected_torrents.insert(id, torrent);
             self.active = Some(id);
         }
-        self.status = format!("{} selected", self.selected.len());
+        self.status = i18n::t_fmt("{} selected", &[&self.selected.len().to_string()]);
     }
 
     fn table_right_pressed(&mut self, point: Point) -> Task<Message> {
@@ -2922,7 +2922,7 @@ impl App {
             first_piece: torrent.first_piece,
             last_piece: torrent.last_piece,
         });
-        self.status = format!("{} selected", self.selected.len());
+        self.status = i18n::t_fmt("{} selected", &[&self.selected.len().to_string()]);
         Task::none()
     }
 
@@ -2934,7 +2934,10 @@ impl App {
             self.selected_torrents.insert(torrent.id, torrent.clone());
         }
         self.active = self.page.torrents.first().map(|torrent| torrent.id);
-        self.status = format!("{} selected on this page", self.selected.len());
+        self.status = i18n::t_fmt(
+                    "{} selected on this page",
+                    &[&self.selected.len().to_string()],
+                );
         Task::none()
     }
 
@@ -2982,7 +2985,7 @@ impl App {
                 self.active = active
                     .filter(|id| self.selected.contains(id))
                     .or_else(|| self.selected.iter().next().copied());
-                self.status = format!("{} selected", self.selected.len());
+                self.status = i18n::t_fmt("{} selected", &[&self.selected.len().to_string()]);
             }
             Err(error) => self.status = format!("Select all failed: {error}"),
         }

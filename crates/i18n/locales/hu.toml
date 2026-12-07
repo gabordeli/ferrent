@@ -665,3 +665,5 @@
 "querying the daemon…" = "a program lekérdezése…"
 "Checking servers..." = "Szerverek ellenőrzése..."
 "Poll (s)" = "Lekérdezés (s)"
+"{} selected" = "{} kijelölve"
+"{} selected on this page" = "{} kijelölve ezen az oldalon"
