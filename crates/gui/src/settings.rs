@@ -3160,6 +3160,16 @@ pub struct Settings {
     pub rss_preview_for: Option<String>,
     pub rss_preview_error: Option<String>,
     pub rss_preview_loading: bool,
+    /// The feed editor fills the content area; the list has a back arrow.
+    pub rss_editor_open: bool,
+    /// The label editor fills the content area; the list has a back arrow.
+    pub labels_editor_open: bool,
+    /// The notification channel editor fills the content area.
+    pub notify_editor_open: bool,
+    /// The watch-directory editor fills the content area.
+    pub autoadd_editor_open: bool,
+    /// The hook editor fills the content area.
+    pub hooks_editor_open: bool,
     pub users: UsersTab,
 }
 
@@ -3209,6 +3219,11 @@ impl Default for Settings {
             rss_preview_for: None,
             rss_preview_error: None,
             rss_preview_loading: false,
+            rss_editor_open: false,
+            labels_editor_open: false,
+            notify_editor_open: false,
+            autoadd_editor_open: false,
+            hooks_editor_open: false,
             users: UsersTab::default(),
         }
     }

@@ -283,6 +283,8 @@ enum Message {
         result: Result<u64, String>,
     },
     LabelSelected(String),
+    /// Return from the label editor to the list.
+    LabelEditorClose,
     LabelNew,
     LabelField(LabelField, String),
     LabelSave,
@@ -310,6 +312,7 @@ enum Message {
     AuditLoaded(Result<Vec<connection::AuditRow>, String>),
     UserActionDone(Result<Option<String>, String>),
     AutoAddSelected(usize),
+    AutoAddEditorClose,
     AutoAddAdd,
     AutoAddRemove,
     AutoAddField(WatchField, String),
@@ -320,6 +323,8 @@ enum Message {
     AutoAddStatusLoaded(Result<Vec<settings::AutoAddStatusRow>, String>),
     AutoAddScanned(Result<connection::ScanTotals, String>),
     RssSelected(usize),
+    /// Return from the feed editor to the list.
+    RssEditorClose,
     RssAdd,
     RssRemove,
     RssField(RssField, String),
@@ -355,6 +360,7 @@ enum Message {
     ImportRun,
     Imported(Result<ferrent_protocol::v1::ImportStateResponse, String>),
     HooksSelected(usize),
+    HooksEditorClose,
     HooksAdd,
     HooksRemove,
     HooksField(HookField, String),
@@ -368,6 +374,7 @@ enum Message {
     SchedulerField(SchedulerField, String),
     SchedulerCell(usize, usize),
     NotifySelected(usize),
+    NotifyEditorClose,
     NotifyAdd,
     NotifyRemove,
     NotifyField(WebhookField, String),
@@ -1397,6 +1404,11 @@ impl App {
                 Task::none()
             }
             Message::SettingsTab(tab) => {
+                self.settings.rss_editor_open = false;
+                self.settings.labels_editor_open = false;
+                self.settings.notify_editor_open = false;
+                self.settings.autoadd_editor_open = false;
+                self.settings.hooks_editor_open = false;
                 self.settings.tab = tab;
                 self.settings.message.clear();
                 if tab == Tab::Notifications {
@@ -1556,10 +1568,16 @@ impl App {
             } => self.settings_saved(request, toml, result),
             Message::LabelSelected(name) => {
                 self.settings.select_label(&name);
+                self.settings.labels_editor_open = true;
                 Task::none()
             }
             Message::LabelNew => {
                 self.settings.new_label();
+                self.settings.labels_editor_open = true;
+                Task::none()
+            }
+            Message::LabelEditorClose => {
+                self.settings.labels_editor_open = false;
                 Task::none()
             }
             Message::LabelField(field, value) => {
@@ -1630,11 +1648,17 @@ impl App {
             Message::AutoAddSelected(index) => {
                 if index < self.settings.autoadd.rows.len() {
                     self.settings.autoadd_selected = Some(index);
+                    self.settings.autoadd_editor_open = true;
                 }
+                Task::none()
+            }
+            Message::AutoAddEditorClose => {
+                self.settings.autoadd_editor_open = false;
                 Task::none()
             }
             Message::AutoAddAdd => {
                 self.settings.add_watch();
+                self.settings.autoadd_editor_open = true;
                 Task::none()
             }
             Message::AutoAddRemove => {
@@ -1668,9 +1692,14 @@ impl App {
             Message::RssSelected(index) => {
                 if index < self.settings.rss.rows.len() {
                     self.settings.rss_selected = Some(index);
+                    self.settings.rss_editor_open = true;
                 }
                 self.settings.rss_preview = None;
                 self.settings.rss_preview_error = None;
+                Task::none()
+            }
+            Message::RssEditorClose => {
+                self.settings.rss_editor_open = false;
                 Task::none()
             }
             Message::RssAdd => {
@@ -2002,11 +2031,17 @@ impl App {
             Message::HooksSelected(index) => {
                 if index < self.settings.hooks.rows.len() {
                     self.settings.hooks_selected = Some(index);
+                    self.settings.hooks_editor_open = true;
                 }
+                Task::none()
+            }
+            Message::HooksEditorClose => {
+                self.settings.hooks_editor_open = false;
                 Task::none()
             }
             Message::HooksAdd => {
                 self.settings.add_hook();
+                self.settings.hooks_editor_open = true;
                 Task::none()
             }
             Message::HooksRemove => {
@@ -2065,19 +2100,26 @@ impl App {
                 if index < self.settings.notify.webhooks.len() {
                     self.settings.notify_selected = Some(index);
                     self.settings.notify_telegram = None;
+                    self.settings.notify_editor_open = true;
                 }
+                Task::none()
+            }
+            Message::NotifyEditorClose => {
+                self.settings.notify_editor_open = false;
                 Task::none()
             }
             Message::NotifyTelegramSelected(index) => {
                 if index < self.settings.notify.telegram.len() {
                     self.settings.notify_telegram = Some(index);
                     self.settings.notify_selected = None;
+                    self.settings.notify_editor_open = true;
                 }
                 Task::none()
             }
             Message::NotifyTelegramAdd => {
                 self.settings.notify_telegram = Some(self.settings.notify.add_telegram());
                 self.settings.notify_selected = None;
+                self.settings.notify_editor_open = true;
                 Task::none()
             }
             Message::NotifyTelegramRemove => {
@@ -2113,6 +2155,7 @@ impl App {
             }
             Message::NotifyAdd => {
                 self.settings.notify_selected = Some(self.settings.notify.add());
+                self.settings.notify_editor_open = true;
                 Task::none()
             }
             Message::NotifyRemove => {
@@ -4029,7 +4072,10 @@ impl App {
                     snapshot.env_locked,
                 ) {
                     Ok(()) => {
-                        self.settings.message = format!("Loaded revision {}", snapshot.revision);
+                        self.settings.message = i18n::t_fmt(
+                            "Loaded revision {}",
+                            &[&snapshot.revision.to_string()],
+                        );
                     }
                     Err(error) => self.settings.error = Some(error),
                 }
@@ -4533,7 +4579,17 @@ impl App {
             settings.tab,
             Tab::Connection | Tab::Session | Tab::Scheduler | Tab::Appearance
         ) {
-            scrollable(body).height(Length::Fill).into()
+            // Bottom padding keeps the last field off the scroll edge.
+            scrollable(
+                container(body).padding(iced::Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 12.0,
+                    left: 0.0,
+                }),
+            )
+            .height(Length::Fill)
+            .into()
         } else {
             body
         };
@@ -4591,7 +4647,7 @@ impl App {
         let save_label = "Save";
         let footer = row![
             summary,
-            action_button(reload_label, reload_message, reload_enabled),
+            danger_button(reload_label, reload_message, reload_enabled),
             action_button(save_label, save, can_save),
         ]
         .spacing(8)
@@ -4660,7 +4716,10 @@ impl App {
             .spacing(12)
             .align_y(iced::Alignment::Center),
             portmap_line(self.server_status.as_ref()),
-            text(i18n::t("Network")).size(12).color(theme::text()),
+            text(i18n::t("Network"))
+                .size(12)
+                .font(theme::semibold())
+                .color(theme::text()),
             field(ConfigField::ProxyType),
             row![field(ConfigField::ProxyHost), field(ConfigField::ProxyPort),].spacing(10),
             row![
@@ -4744,8 +4803,7 @@ impl App {
                 theme::text_muted()
             ),
         ]
-        .spacing(10)
-        .max_width(520.0)
+        .spacing(8)
         .into()
     }
 
@@ -4947,28 +5005,42 @@ impl App {
         .size(11)
         .color(theme::text_muted());
 
-        row![
-            list,
-            container(
-                column![
-                    scrollable(editor).height(Length::Fill),
-                    totals,
-                    row![
-                        horizontal_space(),
-                        container(action_button(
-                            i18n::t("Scan now"),
-                            Message::AutoAddScanNow,
-                            !settings.loading,
-                        ))
-                        .width(Length::Fixed(110.0)),
-                    ],
-                ]
-                .spacing(4)
-                .height(Length::Fill)
-            )
-            .padding([0, 12])
-            .width(Length::Fill)
-            .height(Length::Fill),
+        let scan_row = row![
+            totals,
+            horizontal_space(),
+            action_button(
+                i18n::t("Scan now"),
+                Message::AutoAddScanNow,
+                !settings.loading,
+            ),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+
+        // Drilled in: one watch directory owns the content area.
+        if settings.autoadd_editor_open && settings.selected_watch().is_some() {
+            let title = settings
+                .selected_watch()
+                .map(|row| {
+                    if row.path.trim().is_empty() {
+                        i18n::t("Watch directory").to_owned()
+                    } else {
+                        row.path.trim().to_owned()
+                    }
+                })
+                .unwrap_or_else(|| i18n::t("Watch directory").to_owned());
+            return column![
+                settings_back_header(title, Message::AutoAddEditorClose),
+                scrollable(editor).height(Length::Fill),
+                scan_row,
+            ]
+            .spacing(6)
+            .height(Length::Fill)
+            .into();
+        }
+
+        column![
+            scrollable(column![list, scan_row].spacing(12)).height(Length::Fill),
         ]
         .height(Length::Fill)
         .into()
@@ -5171,16 +5243,30 @@ impl App {
         ]
         .spacing(4);
 
-        row![
-            list,
-            container(
-                column![scrollable(editor).height(Length::Fill), runs_section,]
-                    .spacing(8)
-                    .height(Length::Fill)
-            )
-            .padding([0, 12])
-            .width(Length::Fill)
-            .height(Length::Fill),
+        // Drilled in: one hook owns the content area.
+        if settings.hooks_editor_open && settings.selected_hook().is_some() {
+            let title = settings
+                .selected_hook()
+                .map(|row| {
+                    if row.command.trim().is_empty() {
+                        i18n::t("Hook").to_owned()
+                    } else {
+                        row.command.trim().to_owned()
+                    }
+                })
+                .unwrap_or_else(|| i18n::t("Hook").to_owned());
+            return column![
+                settings_back_header(title, Message::HooksEditorClose),
+                scrollable(editor).height(Length::Fill),
+                runs_section,
+            ]
+            .spacing(6)
+            .height(Length::Fill)
+            .into();
+        }
+
+        column![
+            scrollable(column![list, runs_section].spacing(12)).height(Length::Fill),
         ]
         .height(Length::Fill)
         .into()
@@ -5409,7 +5495,7 @@ impl App {
             })
             .collect();
 
-        let list = column![
+        let webhooks = column![
             row![
                 text(i18n::t("Webhooks")).size(12).font(theme::semibold()),
                 horizontal_space(),
@@ -5422,11 +5508,11 @@ impl App {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            container(
-                scrollable(WidgetColumn::with_children(webhook_rows).spacing(2))
-                    .height(Length::Fill)
-            )
-            .height(Length::FillPortion(1)),
+            WidgetColumn::with_children(webhook_rows).spacing(2),
+        ]
+        .spacing(6);
+
+        let telegram = column![
             row![
                 text("Telegram").size(12).font(theme::semibold()),
                 horizontal_space(),
@@ -5443,15 +5529,9 @@ impl App {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            container(
-                scrollable(WidgetColumn::with_children(telegram_rows).spacing(2))
-                    .height(Length::Fill)
-            )
-            .height(Length::FillPortion(1)),
+            WidgetColumn::with_children(telegram_rows).spacing(2),
         ]
-        .spacing(6)
-        .width(Length::Fixed(320.0))
-        .height(Length::Fill);
+        .spacing(6);
 
         let webhook_editor: Element<Message> =
             if let Some(row) = notify.selected(settings.notify_selected) {
@@ -5629,48 +5709,100 @@ impl App {
             .as_ref()
             .map_or(0, |(_, dead, _, _)| *dead);
 
-        row![
-            list,
-            container(
-                column![
-                    checkbox(i18n::t("Notifications enabled"), notify.enabled)
-                        .on_toggle(Message::NotifyEnabled)
-                        .size(14)
-                        .text_size(12),
-                    scrollable(
-                        column![webhook_editor, digest, smtp,]
-                            .spacing(10)
-                            .max_width(560.0)
-                    )
-                    .height(Length::Fill),
-                    row![
-                        text(status)
-                            .size(10)
-                            .color(theme::text_muted())
-                            .width(Length::Fill),
-                        container(action_button(
-                            i18n::t("Clear dead"),
-                            Message::ClearDeadDeliveries,
-                            !settings.loading && dead > 0
+        let channel_open = settings.notify_editor_open
+            && (notify.selected(settings.notify_selected).is_some()
+                || notify
+                    .selected_telegram(settings.notify_telegram)
+                    .is_some());
+        if channel_open {
+            let title = notify
+                .selected(settings.notify_selected)
+                .map(|row| {
+                    let host = row
+                        .url
+                        .split_once("://")
+                        .map_or(row.url.as_str(), |(_, rest)| rest)
+                        .split('/')
+                        .next()
+                        .unwrap_or("");
+                    if host.is_empty() {
+                        i18n::t("Webhook").to_owned()
+                    } else {
+                        host.to_owned()
+                    }
+                })
+                .or_else(|| {
+                    notify
+                        .selected_telegram(settings.notify_telegram)
+                        .map(|row| {
+                            let chat = row.chat_id.trim();
+                            if chat.is_empty() {
+                                "Telegram".to_owned()
+                            } else {
+                                chat.to_owned()
+                            }
+                        })
+                })
+                .unwrap_or_else(|| i18n::t("Channel").to_owned());
+            return column![
+                settings_back_header(title, Message::NotifyEditorClose),
+                scrollable(
+                    column![
+                        webhook_editor,
+                        text(i18n::t(
+                            "Leave this page to reach the other channels and the global options."
                         ))
-                        .width(Length::Fixed(110.0)),
-                        container(action_button(
-                            "Test",
-                            Message::NotifyTest,
-                            !settings.loading
-                        ))
-                        .width(Length::Fixed(80.0)),
+                        .size(10)
+                        .color(theme::text_muted()),
                     ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
-                ]
-                .spacing(8)
-                .height(Length::Fill)
-            )
-            .padding([0, 12])
-            .width(Length::Fill)
-            .height(Length::Fill),
+                    .spacing(10)
+                )
+                .height(Length::Fill),
+            ]
+            .spacing(6)
+            .into();
+        }
+
+        // One scrolling page: the channel lists first, the global options
+        // after them, instead of a second column squeezed beside the list.
+        let page = column![
+            checkbox(i18n::t("Notifications enabled"), notify.enabled)
+                .on_toggle(Message::NotifyEnabled)
+                .size(14)
+                .text_size(12),
+            webhooks,
+            telegram,
+            digest,
+            smtp,
         ]
+        .spacing(14);
+
+        let status_row = row![
+            text(status)
+                .size(10)
+                .color(theme::text_muted())
+                .width(Length::Fill),
+            container(danger_button(
+                i18n::t("Clear dead"),
+                Message::ClearDeadDeliveries,
+                !settings.loading && dead > 0
+            ))
+            .width(Length::Fixed(110.0)),
+            container(action_button(
+                "Test",
+                Message::NotifyTest,
+                !settings.loading
+            ))
+            .width(Length::Fixed(80.0)),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+
+        column![
+            scrollable(page).height(Length::Fill),
+            status_row,
+        ]
+        .spacing(8)
         .height(Length::Fill)
         .into()
     }
@@ -5981,7 +6113,7 @@ impl App {
                 text(i18n::t("RSS feeds")).size(12).font(theme::semibold()),
                 horizontal_space(),
                 action_button(i18n::t("Add"), Message::RssAdd, !settings.loading),
-                action_button(
+                danger_button(
                     i18n::t("Remove"),
                     Message::RssRemove,
                     settings.rss_selected.is_some() && !settings.loading,
@@ -5989,27 +6121,23 @@ impl App {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            container(
-                scrollable(WidgetColumn::with_children(rows).spacing(2)).height(Length::Fill)
-            )
-            .height(Length::Fill),
+            WidgetColumn::with_children(rows).spacing(2),
         ]
         .spacing(6)
-        .width(Length::Fixed(330.0))
-        .height(Length::Fill);
+        .width(Length::Fill);
 
-        let editor: Element<Message> = if settings.selected_rss().is_some() {
-            self.rss_editor_view()
-        } else {
-            column![
-                text(i18n::t("Select a feed, or add one."))
-                    .size(12)
-                    .color(dim)
+        // Drilled in: the editor owns the content area, like a settings panel.
+        if settings.rss_editor_open && settings.selected_rss().is_some() {
+            return column![
+                settings_back_header(i18n::t("RSS feed").to_owned(), Message::RssEditorClose),
+                scrollable(self.rss_editor_view()).height(Length::Fill),
             ]
-            .into()
-        };
+            .spacing(6)
+            .into();
+        }
 
         let globals = column![
+            text(i18n::t("General")).size(12).font(theme::semibold()),
             checkbox(i18n::t("Watcher enabled"), settings.rss.enabled)
                 .on_toggle(Message::RssWatcherEnabled)
                 .size(14)
@@ -6027,19 +6155,11 @@ impl App {
         ]
         .spacing(10);
 
-        row![
-            list,
-            container(
-                column![globals, scrollable(editor).height(Length::Fill),]
-                    .spacing(10)
-                    .height(Length::Fill)
-            )
-            .padding([0, 12])
-            .width(Length::Fill)
-            .height(Length::Fill),
-        ]
-        .height(Length::Fill)
-        .into()
+        // One scrolling page: the list grows downward and the global options
+        // follow it, instead of being pinned to the bottom of the panel.
+        scrollable(column![list, globals].spacing(16))
+            .height(Length::Fill)
+            .into()
     }
 
     fn rss_editor_view(&self) -> Element<'_, Message> {
@@ -6545,7 +6665,11 @@ impl App {
         };
         column![
             text(i18n::t("Theme")).size(11).color(dim),
-            row![choice("Dark", "dark"), choice("Light", "light")].spacing(8),
+            row![
+                choice(i18n::t("Dark"), "dark"),
+                choice(i18n::t("Light"), "light"),
+            ]
+            .spacing(8),
             text(i18n::t("Language")).size(11).color(dim),
             row![lang_choice("Magyar", "hu"), lang_choice("English", "en"),].spacing(8),
             text(i18n::t("Accent")).size(11).color(dim),
@@ -7225,20 +7349,27 @@ impl App {
         .width(Length::Fixed(272.0))
         .height(Length::Fill);
 
-        let editor: Element<Message> = if settings.label_new || settings.label_selected.is_some() {
-            self.label_editor_view()
-        } else {
-            column![
-                text(i18n::t("Select a label to edit, or create a new one."))
-                    .size(12)
-                    .color(theme::text_muted()),
+        // Drilled in: the editor owns the content area.
+        if settings.labels_editor_open
+            && (settings.label_new || settings.label_selected.is_some())
+        {
+            let title = if settings.label_new {
+                i18n::t("New label").to_owned()
+            } else {
+                settings
+                    .label_selected
+                    .clone()
+                    .unwrap_or_else(|| i18n::t("Label").to_owned())
+            };
+            return column![
+                settings_back_header(title, Message::LabelEditorClose),
+                self.label_editor_view(),
             ]
             .spacing(6)
-            .into()
-        };
+            .into();
+        }
 
-        row![list, container(editor).padding([0, 12]).width(Length::Fill)]
-            .spacing(4)
+        column![list.width(Length::Fill)]
             .height(Length::Fill)
             .into()
     }
@@ -7326,10 +7457,13 @@ impl App {
         } else if settings.confirming_delete {
             let count = settings.current_label().map_or(0, |row| row.torrent_count);
             row![
-                text(format!("Delete and clear {count} assignment(s)?"))
-                    .size(11)
-                    .color(theme::queued())
-                    .width(Length::Fill),
+                text(i18n::t_fmt(
+                    "Delete and clear {} assignment(s)?",
+                    &[&count.to_string()]
+                ))
+                .size(11)
+                .color(theme::queued())
+                .width(Length::Fill),
                 action_button(i18n::t("Cancel"), Message::LabelDeleteCancelled, true),
                 danger_button(
                     i18n::t("Delete"),
@@ -7628,7 +7762,7 @@ impl App {
             row![
                 horizontal_space(),
                 action_button(i18n::t("Cancel"), Message::CloseModal, true),
-                action_button(i18n::t("Remove"), Message::RemoveConfirmed, true),
+                danger_button(i18n::t("Remove"), Message::RemoveConfirmed, true),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
@@ -10266,7 +10400,30 @@ fn detail_row<'a>(label: &'a str, value: String, dim: Color) -> Element<'a, Mess
 }
 
 fn action_button<'a>(label: &'a str, message: Message, enabled: bool) -> Element<'a, Message> {
-    let button = button(text(i18n::translate(label)));
+    let button = button(text(i18n::translate(label)).size(12))
+        .padding([3, 10])
+        .style(|_theme: &iced::Theme, status| {
+            let (background, text_color) = match status {
+                iced::widget::button::Status::Hovered => (
+                    theme::mix(theme::primary(), iced::Color::WHITE, 0.18),
+                    iced::Color::WHITE,
+                ),
+                iced::widget::button::Status::Pressed => (
+                    theme::mix(theme::primary(), iced::Color::WHITE, 0.06),
+                    iced::Color::WHITE,
+                ),
+                _ => (theme::primary(), iced::Color::WHITE),
+            };
+            button::Style {
+                background: Some(background.into()),
+                text_color,
+                border: iced::Border {
+                    radius: 4.0.into(),
+                    ..iced::Border::default()
+                },
+                ..button::Style::default()
+            }
+        });
     if enabled {
         button.on_press(message).into()
     } else {
@@ -10287,11 +10444,46 @@ fn action_button<'a>(label: &'a str, message: Message, enabled: bool) -> Element
     }
 }
 
+/// A drilled-in settings page: a back arrow and the title, like the GNOME
+/// settings panels.
+fn settings_back_header(title: String, back: Message) -> Element<'static, Message> {
+    row![
+        button(
+            text(glyph::CHEVRON_LEFT)
+                .font(icons::solid())
+                .size(12.0)
+                .color(theme::text_secondary()),
+        )
+        .on_press(back)
+        .padding([3, 7])
+        .style(|_theme: &iced::Theme, status| button::Style {
+            background: Some(
+                if matches!(status, button::Status::Hovered) {
+                    theme::surface()
+                } else {
+                    iced::Color::TRANSPARENT
+                }
+                .into(),
+            ),
+            border: iced::Border {
+                radius: 4.0.into(),
+                ..iced::Border::default()
+            },
+            ..button::Style::default()
+        }),
+        text(title).size(14).font(theme::semibold()),
+        horizontal_space(),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
 /// A destructive action: muted red, compact, visibly different from Save.
 fn danger_button<'a>(label: &'a str, message: Message, enabled: bool) -> Element<'a, Message> {
     let widget =
-        button(text(label))
-            .padding([4, 12])
+        button(text(label).size(12))
+            .padding([3, 10])
             .style(|_, status| iced::widget::button::Style {
                 background: Some(match status {
                     iced::widget::button::Status::Hovered => {
@@ -10617,3 +10809,4 @@ mod status_bar_tests {
         assert_eq!(status_numbers(true, None, 7), (0, 0, 0, 7));
     }
 }
+
