@@ -202,6 +202,9 @@ enum Message {
     RenameTorrentFinished(Result<String, String>),
     RenameFinished(Result<Vec<TorrentFile>, String>),
     RecheckFinished(Result<(), String>),
+    /// Fetch the stored .torrent of one torrent and save it via a dialog.
+    SaveTorrent(u64),
+    TorrentSaved(Result<Option<std::path::PathBuf>, String>),
     FlagFinished(Result<(), String>),
     TrackerDraftChanged(String),
     TrackerAdded,
@@ -1086,6 +1089,17 @@ impl App {
                     Err(error) => {
                         self.set_notice(format!("{}: {error}", i18n::t("Recheck failed")));
                     }
+                }
+                Task::none()
+            }
+            Message::SaveTorrent(id) => self.save_torrent_file(id),
+            Message::TorrentSaved(result) => {
+                match result {
+                    Ok(Some(path)) => {
+                        self.set_notice(i18n::t_fmt("Saved {}", &[&path.display().to_string()]));
+                    }
+                    Ok(None) => self.set_notice(i18n::t("Save cancelled")),
+                    Err(error) => self.set_notice(error),
                 }
                 Task::none()
             }
@@ -3636,6 +3650,36 @@ impl App {
         Task::perform(
             async move { connection::recheck_torrent(&client, id).await },
             Message::RecheckFinished,
+        )
+    }
+
+    /// Fetches the stored .torrent and writes it where the user picks.
+    fn save_torrent_file(&mut self, id: u64) -> Task<Message> {
+        let Some(client) = self.client.clone() else {
+            return Task::none();
+        };
+        self.set_notice(i18n::t("Fetching the .torrent…"));
+        Task::perform(
+            async move {
+                let (metainfo, name) = connection::torrent_metainfo(&client, id).await?;
+                let suggested = if name.trim().is_empty() {
+                    format!("torrent-{id}.torrent")
+                } else {
+                    format!("{}.torrent", name.trim())
+                };
+                let Some(handle) = rfd::AsyncFileDialog::new()
+                    .set_file_name(&suggested)
+                    .save_file()
+                    .await
+                else {
+                    return Ok(None);
+                };
+                let path = handle.path().to_path_buf();
+                std::fs::write(&path, &metainfo)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                Ok(Some(path))
+            },
+            Message::TorrentSaved,
         )
     }
 
@@ -9070,6 +9114,12 @@ impl App {
                     },
                     dim,
                 )],
+                row![action_button(
+                    i18n::t("Save .torrent"),
+                    Message::SaveTorrent(torrent.id),
+                    true,
+                )]
+                .spacing(8),
                 // A storage failure is the difference between "the swarm is
                 // slow" and "this disk cannot be written"; say it in red.
                 if torrent.error.is_empty() {

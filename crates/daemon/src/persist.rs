@@ -103,6 +103,11 @@ pub fn save_metainfo(
     }])
 }
 
+/// The stored metainfo of one torrent, if the record exists.
+pub fn load_metainfo(store: &dyn StateStore, id: TorrentId) -> Result<Option<Vec<u8>>, StoreError> {
+    store.get(&key(id, METAINFO))
+}
+
 /// Saves one torrent record.
 pub fn save_torrent(
     store: &mut dyn StateStore,

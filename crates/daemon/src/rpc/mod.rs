@@ -28,26 +28,26 @@ use ferrent_protocol::v1::{
     GetNotificationStatusRequest, GetNotificationStatusResponse, GetPieceMapRequest,
     GetPieceMapResponse, GetRssStatusRequest, GetRssStatusResponse, GetStatsRequest,
     GetStatsResponse, GetStatusRequest, GetStatusResponse, GetTorrentFilesRequest,
-    GetTorrentFilesResponse, GetTorrentPeersRequest, GetTorrentPeersResponse, GetTorrentRequest,
-    GetTorrentResponse, GetTorrentTrackersRequest, GetTorrentTrackersResponse, GetWebSeedsRequest,
-    GetWebSeedsResponse, HookRun as ProtoHookRun, ImportOutcome, ImportPreviewRequest,
-    ImportPreviewResponse, ImportStateRequest, ImportStateResponse, ImportTorrentEntry,
-    Label as ProtoLabel, LabelEntry, LabelResponse, ListAuditRequest, ListAuditResponse,
-    ListEventsRequest, ListEventsResponse, ListLabelsRequest, ListLabelsResponse,
-    ListTorrentsRequest, ListTorrentsResponse, ListUsersRequest, ListUsersResponse,
-    MoveTorrentRequest, MoveTorrentResponse, PauseTorrentRequest, PauseTorrentResponse,
-    PreviewRssFeedRequest, PreviewRssFeedResponse, Progress, QueueDirection as ProtoQueueDirection,
-    RecheckTorrentRequest, RecheckTorrentResponse, RefreshBlocklistRequest,
-    RefreshBlocklistResponse, RelocateTorrentRequest, RelocateTorrentResponse,
-    RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest, RemoveTrackerResponse,
-    Removed, RenameTorrentFileRequest, RenameTorrentFileResponse, RenameTorrentRequest,
-    RenameTorrentResponse, ResumeTorrentRequest, ResumeTorrentResponse, RevokeSessionRequest,
-    RevokeSessionResponse, RotateUserTokenRequest, RotateUserTokenResponse, RssPreviewItem,
-    ScanAutoAddRequest, ScanAutoAddResponse, SearchHit as ProtoSearchHit, SearchTorrentsRequest,
-    SearchTorrentsResponse, SendTestNotificationRequest, SendTestNotificationResponse,
-    SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest, SetFilePrioritiesResponse,
-    SetPieceBoostRequest, SetPieceBoostResponse, SetSequentialRequest, SetSequentialResponse,
-    SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
+    GetTorrentFilesResponse, GetTorrentMetainfoRequest, GetTorrentMetainfoResponse,
+    GetTorrentPeersRequest, GetTorrentPeersResponse, GetTorrentRequest, GetTorrentResponse,
+    GetTorrentTrackersRequest, GetTorrentTrackersResponse, GetWebSeedsRequest, GetWebSeedsResponse,
+    HookRun as ProtoHookRun, ImportOutcome, ImportPreviewRequest, ImportPreviewResponse,
+    ImportStateRequest, ImportStateResponse, ImportTorrentEntry, Label as ProtoLabel, LabelEntry,
+    LabelResponse, ListAuditRequest, ListAuditResponse, ListEventsRequest, ListEventsResponse,
+    ListLabelsRequest, ListLabelsResponse, ListTorrentsRequest, ListTorrentsResponse,
+    ListUsersRequest, ListUsersResponse, MoveTorrentRequest, MoveTorrentResponse,
+    PauseTorrentRequest, PauseTorrentResponse, PreviewRssFeedRequest, PreviewRssFeedResponse,
+    Progress, QueueDirection as ProtoQueueDirection, RecheckTorrentRequest, RecheckTorrentResponse,
+    RefreshBlocklistRequest, RefreshBlocklistResponse, RelocateTorrentRequest,
+    RelocateTorrentResponse, RemoveTorrentRequest, RemoveTorrentResponse, RemoveTrackerRequest,
+    RemoveTrackerResponse, Removed, RenameTorrentFileRequest, RenameTorrentFileResponse,
+    RenameTorrentRequest, RenameTorrentResponse, ResumeTorrentRequest, ResumeTorrentResponse,
+    RevokeSessionRequest, RevokeSessionResponse, RotateUserTokenRequest, RotateUserTokenResponse,
+    RssPreviewItem, ScanAutoAddRequest, ScanAutoAddResponse, SearchHit as ProtoSearchHit,
+    SearchTorrentsRequest, SearchTorrentsResponse, SendTestNotificationRequest,
+    SendTestNotificationResponse, SetConfigRequest, SetConfigResponse, SetFilePrioritiesRequest,
+    SetFilePrioritiesResponse, SetPieceBoostRequest, SetPieceBoostResponse, SetSequentialRequest,
+    SetSequentialResponse, SetSuperSeedingRequest, SetSuperSeedingResponse, SetTorrentLabelRequest,
     SetTorrentLabelResponse, SetTorrentLimitsRequest, SetTorrentLimitsResponse,
     SetUserPasswordRequest, SetUserPasswordResponse, SetUserRoleRequest, SetUserRoleResponse,
     SetWebSeedsRequest, SetWebSeedsResponse, SortField, StateChanged, StreamFileChunk,
@@ -1506,6 +1506,35 @@ impl Ferrent for FerrentService {
         Ok(Response::new(GetTorrentResponse {
             torrent: Some(torrent),
         }))
+    }
+
+    async fn get_torrent_metainfo(
+        &self,
+        request: Request<GetTorrentMetainfoRequest>,
+    ) -> Result<Response<GetTorrentMetainfoResponse>, Status> {
+        self.state.auth.check(request.metadata())?;
+        let id = request.into_inner().id;
+        let (metainfo, name) = {
+            let store = self.state.store.lock().expect("store mutex poisoned");
+            let metainfo = crate::persist::load_metainfo(&**store, id)
+                .map_err(|error| Status::internal(error.to_string()))?;
+            let name = crate::persist::load_display_names(&**store)
+                .map_err(|error| Status::internal(error.to_string()))?
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            (metainfo, name)
+        };
+        let metainfo =
+            metainfo.ok_or_else(|| Status::not_found(format!("torrent {id} is not stored")))?;
+        // A magnet keeps its URI in this slot until the metadata arrives; the
+        // client can save the real blob only after that.
+        if metainfo.starts_with(b"magnet:") {
+            return Err(Status::failed_precondition(
+                "the metadata has not arrived yet; try again once the swarm delivers it",
+            ));
+        }
+        Ok(Response::new(GetTorrentMetainfoResponse { metainfo, name }))
     }
 
     async fn list_torrents(
@@ -3177,6 +3206,53 @@ mod tests {
             format!("Bearer {token}").parse().expect("metadata"),
         );
         request
+    }
+
+    #[tokio::test]
+    async fn a_stored_metainfo_is_exported_and_a_magnet_placeholder_reports_early() {
+        let (watch, _) = broadcast::channel(8);
+        let state = Arc::new(AppState::new(
+            Box::new(MockEngine::new()),
+            Arc::new(StateMirror::new()),
+            watch,
+            Box::new(MemoryStore::new()),
+            ConfigStore::default(),
+            TorrentControl::default(),
+            LabelState::default(),
+            "token",
+            PathBuf::from("."),
+        ));
+        let service = FerrentService::new(Arc::clone(&state));
+        {
+            let mut store = state.store.lock().expect("store mutex poisoned");
+            crate::persist::save_metainfo(&mut **store, 7, b"d4:infod4:name1:xee")
+                .expect("metainfo");
+            crate::persist::save_display_name(&mut **store, 7, Some("renamed"))
+                .expect("display name");
+            crate::persist::save_metainfo(&mut **store, 8, b"magnet:?xt=urn:btih:00")
+                .expect("magnet placeholder");
+        }
+
+        let exported = service
+            .get_torrent_metainfo(authorized(GetTorrentMetainfoRequest { id: 7 }))
+            .await
+            .expect("export the stored blob")
+            .into_inner();
+        assert_eq!(exported.metainfo, b"d4:infod4:name1:xee");
+        assert_eq!(exported.name, "renamed");
+
+        // The magnet slot still holds the URI; saving it would write a text file.
+        let early = service
+            .get_torrent_metainfo(authorized(GetTorrentMetainfoRequest { id: 8 }))
+            .await
+            .expect_err("metadata has not arrived");
+        assert_eq!(early.code(), tonic::Code::FailedPrecondition);
+
+        let missing = service
+            .get_torrent_metainfo(authorized(GetTorrentMetainfoRequest { id: 9 }))
+            .await
+            .expect_err("no record");
+        assert_eq!(missing.code(), tonic::Code::NotFound);
     }
 
     #[tokio::test]

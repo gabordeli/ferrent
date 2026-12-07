@@ -10,16 +10,16 @@ use ferrent_protocol::v1::{
     CreateUserRequest, DeleteLabelRequest, DeleteUserRequest, EventEntry, ForceAnnounceRequest,
     GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest, GetHookStatusRequest,
     GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest, GetStatsRequest,
-    GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest, GetTorrentTrackersRequest,
-    GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest, ImportStateResponse,
-    ImportTorrentEntry, Label, LabelEntry, ListAuditRequest, ListEventsRequest, ListLabelsRequest,
-    ListTorrentsRequest, ListUsersRequest, PreviewRssFeedRequest, RecheckTorrentRequest,
-    RefreshBlocklistRequest, RemoveTrackerRequest, RenameTorrentFileRequest, RenameTorrentRequest,
-    RotateUserTokenRequest, RssPreviewItem, ScanAutoAddRequest, SendTestNotificationRequest,
-    SetConfigRequest, SetFilePrioritiesRequest, SetPieceBoostRequest, SetSequentialRequest,
-    SetSuperSeedingRequest, SetTorrentLabelRequest, SetUserPasswordRequest, SetUserRoleRequest,
-    SetWebSeedsRequest, SortField, TestListenPortRequest, Torrent, TorrentFile, TorrentPeer,
-    TorrentTracker, UpdateLabelRequest,
+    GetStatusRequest, GetTorrentFilesRequest, GetTorrentMetainfoRequest, GetTorrentPeersRequest,
+    GetTorrentTrackersRequest, GetWebSeedsRequest, ImportPreviewRequest, ImportStateRequest,
+    ImportStateResponse, ImportTorrentEntry, Label, LabelEntry, ListAuditRequest,
+    ListEventsRequest, ListLabelsRequest, ListTorrentsRequest, ListUsersRequest,
+    PreviewRssFeedRequest, RecheckTorrentRequest, RefreshBlocklistRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, RenameTorrentRequest, RotateUserTokenRequest, RssPreviewItem,
+    ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest,
+    SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
+    SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest, SortField,
+    TestListenPortRequest, Torrent, TorrentFile, TorrentPeer, TorrentTracker, UpdateLabelRequest,
 };
 
 use crate::config::ServerProfile;
@@ -260,6 +260,17 @@ pub async fn recheck_torrent(client: &AuthClient, id: u64) -> Result<(), String>
         .await
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
     Ok(())
+}
+
+/// The stored .torrent blob of one torrent, for a save dialog.
+pub async fn torrent_metainfo(client: &AuthClient, id: u64) -> Result<(Vec<u8>, String), String> {
+    let mut client = client.clone();
+    let response = client
+        .get_torrent_metainfo(GetTorrentMetainfoRequest { id })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?
+        .into_inner();
+    Ok((response.metainfo, response.name))
 }
 
 /// Renames one file inside a torrent and returns the refreshed file list.

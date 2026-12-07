@@ -13,17 +13,17 @@ use ferrent_protocol::v1::{
     CreateTorrentRequest, CreateUserRequest, DeleteLabelRequest, DeleteUserRequest,
     ForceAnnounceRequest, GetAutoAddStatusRequest, GetConfigRequest, GetDisksRequest,
     GetHookStatusRequest, GetNotificationStatusRequest, GetPieceMapRequest, GetRssStatusRequest,
-    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentPeersRequest,
-    GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest, ImportStateRequest,
-    ImportStateResponse, Label, ListAuditRequest, ListEventsRequest, ListLabelsRequest,
-    ListTorrentsRequest, ListUsersRequest, MoveTorrentRequest, PauseTorrentRequest,
-    PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest, RefreshBlocklistRequest,
-    RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest, RenameTorrentFileRequest,
-    RenameTorrentRequest, ResumeTorrentRequest, RotateUserTokenRequest, RssRule,
-    ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest, SetFilePrioritiesRequest,
-    SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest, SetTorrentLabelRequest,
-    SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest, SetWebSeedsRequest,
-    SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
+    GetStatsRequest, GetStatusRequest, GetTorrentFilesRequest, GetTorrentMetainfoRequest,
+    GetTorrentPeersRequest, GetTorrentRequest, GetTorrentTrackersRequest, GetWebSeedsRequest,
+    ImportStateRequest, ImportStateResponse, Label, ListAuditRequest, ListEventsRequest,
+    ListLabelsRequest, ListTorrentsRequest, ListUsersRequest, MoveTorrentRequest,
+    PauseTorrentRequest, PreviewRssFeedRequest, QueueDirection, RecheckTorrentRequest,
+    RefreshBlocklistRequest, RelocateTorrentRequest, RemoveTorrentRequest, RemoveTrackerRequest,
+    RenameTorrentFileRequest, RenameTorrentRequest, ResumeTorrentRequest, RotateUserTokenRequest,
+    RssRule, ScanAutoAddRequest, SendTestNotificationRequest, SetConfigRequest,
+    SetFilePrioritiesRequest, SetPieceBoostRequest, SetSequentialRequest, SetSuperSeedingRequest,
+    SetTorrentLabelRequest, SetTorrentLimitsRequest, SetUserPasswordRequest, SetUserRoleRequest,
+    SetWebSeedsRequest, SortField, TestListenPortRequest, UpdateLabelRequest, WatchRequest,
 };
 use serde_json::json;
 
@@ -147,6 +147,14 @@ enum Command {
     Show {
         /// Torrent id.
         id: u64,
+    },
+    /// Save the stored .torrent file of one torrent.
+    SaveTorrent {
+        /// Torrent id.
+        id: u64,
+        /// Output path (default: <name>.torrent in the current directory).
+        #[arg(long, short)]
+        output: Option<PathBuf>,
     },
     /// List the peers of one torrent.
     Peers {
@@ -1023,6 +1031,41 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 output::print_json(&output::torrent_json(&torrent));
             } else {
                 output::print_torrent(&torrent);
+            }
+        }
+        Command::SaveTorrent { id, output: target } => {
+            let response = client
+                .get_torrent_metainfo(GetTorrentMetainfoRequest { id })
+                .await?
+                .into_inner();
+            let name = if response.name.trim().is_empty() {
+                format!("torrent-{id}")
+            } else {
+                response.name.trim().to_owned()
+            };
+            let file_name: String = name
+                .chars()
+                .map(|ch| {
+                    if matches!(ch, '/' | '\\' | ':' | '\0') {
+                        '_'
+                    } else {
+                        ch
+                    }
+                })
+                .collect();
+            let path = target.unwrap_or_else(|| PathBuf::from(format!("{file_name}.torrent")));
+            std::fs::write(&path, &response.metainfo)?;
+            if json {
+                output::print_json(&json!({
+                    "path": path.display().to_string(),
+                    "bytes": response.metainfo.len(),
+                }));
+            } else {
+                println!(
+                    "saved {} ({} bytes)",
+                    path.display(),
+                    response.metainfo.len()
+                );
             }
         }
         Command::Peers { id } => {

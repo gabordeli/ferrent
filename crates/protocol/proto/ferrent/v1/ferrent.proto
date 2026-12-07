@@ -14,6 +14,8 @@ service Ferrent {
   rpc RemoveTorrent(RemoveTorrentRequest) returns (RemoveTorrentResponse);
   // Returns one torrent snapshot.
   rpc GetTorrent(GetTorrentRequest) returns (GetTorrentResponse);
+  // Returns the stored .torrent metainfo of one torrent, for an export.
+  rpc GetTorrentMetainfo(GetTorrentMetainfoRequest) returns (GetTorrentMetainfoResponse);
   // Returns a filtered, sorted, paginated torrent list.
   rpc ListTorrents(ListTorrentsRequest) returns (ListTorrentsResponse);
   // Returns aggregate daemon status for the server list.
@@ -569,6 +571,20 @@ message GetTorrentRequest {
 message GetTorrentResponse {
   // Torrent snapshot.
   Torrent torrent = 1;
+}
+
+// Request for the stored metainfo of one torrent.
+message GetTorrentMetainfoRequest {
+  // Torrent id.
+  uint64 id = 1;
+}
+
+// The .torrent blob the daemon keeps for a torrent, for saving it back.
+message GetTorrentMetainfoResponse {
+  // Raw .torrent metainfo bytes, exactly as stored.
+  bytes metainfo = 1;
+  // Renamed display name, empty when the torrent kept its add-time name.
+  string name = 3;
 }
 
 // Lifecycle state of a torrent.

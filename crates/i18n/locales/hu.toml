@@ -707,3 +707,8 @@
 "Use" = "Használ"
 "Torrent file or magnet link" = "Torrent fájl vagy magnet link"
 "Choose a .torrent file or paste a magnet link first" = "Válassz .torrent fájlt, vagy illessz be magnet linket"
+"Save the stored .torrent file of one torrent." = "Egy torrent tárolt .torrent fájljának mentése"
+"Output path (default: <name>.torrent in the current directory)." = "Kimeneti út (alap: <név>.torrent az aktuális könyvtárban)"
+"Save .torrent" = ".torrent mentése"
+"Fetching the .torrent…" = ".torrent lekérése…"
+"Save cancelled" = "Mentés megszakítva"

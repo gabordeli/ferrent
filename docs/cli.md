@@ -90,6 +90,18 @@ name:        debian-13.iso
 
 Egy torrent teljes pillanatképe. `--json`: `<torrent>`.
 
+### `ferrent-cli save-torrent <id> [--output FILE]`
+
+```text
+$ ferrent-cli save-torrent 7 --output debian.torrent
+saved debian.torrent (1234 bytes)
+```
+
+A daemonon tárolt `.torrent` metainfó kimentése. Alapértelmezés:
+`<név>.torrent` az aktuális könyvtárban. Magnethez, amíg a metadata nem
+érkezett meg, `FailedPrecondition` (a slotban ilyenkor a magnet URI áll).
+`--json`: `{"path", "bytes"}`.
+
 ### `ferrent-cli peers <id>`
 
 ```text
