@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A mirrored push does not always start the workflow; this lets us (and the
+  # release loop) run the same checks on demand.
+  workflow_dispatch:
 
 permissions:
   contents: read
