@@ -25,6 +25,32 @@ pub struct GuiConfig {
     /// UI language: `hu` (default) or `en`.
     #[serde(default)]
     pub lang: Option<String>,
+    /// Last window geometry, restored on the next start.
+    #[serde(default)]
+    pub window: Option<WindowState>,
+    /// Table shape: hidden columns and manual widths.
+    #[serde(default)]
+    pub table: Option<TablePrefs>,
+}
+
+/// Saved window geometry.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WindowState {
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub x: Option<f32>,
+    #[serde(default)]
+    pub y: Option<f32>,
+}
+
+/// The table's persisted shape.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TablePrefs {
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    #[serde(default)]
+    pub widths: std::collections::BTreeMap<String, f32>,
 }
 
 impl GuiConfig {

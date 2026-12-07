@@ -12,7 +12,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use ferrent_gui::actions::{self, TorrentAction};
-use ferrent_gui::config::{GuiConfig, PinDecision, ServerProfile, parse_hex};
+use ferrent_gui::config::{
+    GuiConfig, PinDecision, ServerProfile, TablePrefs, WindowState, parse_hex,
+};
 use ferrent_gui::connection::{self, ListQuery, Page, ServerConfig, ServerStatus};
 use ferrent_gui::i18n;
 use ferrent_gui::icons::{self, glyph};
@@ -163,6 +165,10 @@ enum Message {
     SelectCategory(Option<i32>),
     SelectTab(DetailsTab),
     Resized(f32, f32),
+    /// The window moved; persisted after a short pause.
+    WindowMoved(Point),
+    /// Debounced window-geometry save.
+    SaveWindow(u64),
     DetailsLoaded(Box<DetailsPayload>),
     DetailsFailed(String),
     CycleFilePriority(usize),
@@ -582,6 +588,8 @@ struct App {
     state_filter: Option<i32>,
     details_tab: DetailsTab,
     window_width: f32,
+    /// Generation guard for the debounced geometry save.
+    window_save: u64,
     window_height: f32,
     details_for: Option<u64>,
     details_payload: Option<DetailsPayload>,
@@ -646,6 +654,11 @@ impl Default for App {
             status = "No profiles yet; fill in the fields and save".to_owned();
         }
 
+        let mut columns = table::ColumnLayout::new();
+        if let Some(prefs) = &config.table {
+            columns.restore(&prefs.hidden, &prefs.widths);
+        }
+
         let mut app = Self {
             config,
             config_path,
@@ -677,7 +690,7 @@ impl Default for App {
             selected_torrents: BTreeMap::new(),
             active: None,
             context: None,
-            columns: table::ColumnLayout::new(),
+            columns,
             column_menu: None,
             column_resize: None,
             pending_select: None,
@@ -707,6 +720,7 @@ impl Default for App {
             state_filter: None,
             details_tab: DetailsTab::General,
             window_width: 1440.0,
+            window_save: 0,
             window_height: 900.0,
             details_for: None,
             details_payload: None,
@@ -771,6 +785,14 @@ impl App {
             iced::window::resize_events()
                 .map(|(_id, size)| Message::Resized(size.width, size.height)),
         );
+        subscriptions.push(iced::event::listen_with(
+            |event, _status, _window| match event {
+                iced::Event::Window(iced::window::Event::Moved(point)) => {
+                    Some(Message::WindowMoved(point))
+                }
+                _ => None,
+            },
+        ));
         subscriptions.push(Subscription::run(instance::stream).map(Message::InstancePaths));
         subscriptions.push(iced::event::listen_with(
             |event, _status, _window| match event {
@@ -829,6 +851,15 @@ impl App {
                 self.window_width = width;
                 self.window_height = height;
                 self.clamp_modal_offset();
+                self.remember_window(None)
+            }
+            Message::WindowMoved(point) => self.remember_window(Some(point)),
+            Message::SaveWindow(generation) => {
+                if generation == self.window_save
+                    && let Err(error) = self.config.save(&self.config_path)
+                {
+                    self.status = format!("Cannot save the window geometry: {error}");
+                }
                 Task::none()
             }
             Message::DetailsLoaded(payload) => {
@@ -1159,6 +1190,7 @@ impl App {
             Message::Table(TableMessage::ToggleColumn(column)) => {
                 self.columns.toggle(column);
                 self.column_menu = None;
+                self.persist_table();
                 Task::none()
             }
             Message::Table(TableMessage::ColumnMenu(origin)) => {
@@ -1180,6 +1212,7 @@ impl App {
             }
             Message::Table(TableMessage::ResizeEnd) => {
                 self.column_resize = None;
+                self.persist_table();
                 Task::none()
             }
             Message::Table(TableMessage::HScroll(offset)) => {
@@ -2701,6 +2734,36 @@ impl App {
         self.action_in_flight = false;
     }
 
+    /// Remembers the window geometry and schedules a debounced save, so a
+    /// drag does not write the config file on every frame.
+    fn remember_window(&mut self, position: Option<Point>) -> Task<Message> {
+        let state = self.config.window.get_or_insert_with(WindowState::default);
+        state.width = self.window_width;
+        state.height = self.window_height;
+        if let Some(point) = position {
+            state.x = Some(point.x);
+            state.y = Some(point.y);
+        }
+        self.window_save += 1;
+        let generation = self.window_save;
+        Task::perform(
+            async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                generation
+            },
+            Message::SaveWindow,
+        )
+    }
+
+    /// Stores the visible columns and widths in the config file.
+    fn persist_table(&mut self) {
+        let (hidden, widths) = self.columns.snapshot();
+        self.config.table = Some(TablePrefs { hidden, widths });
+        if let Err(error) = self.config.save(&self.config_path) {
+            self.status = format!("Cannot save the table layout: {error}");
+        }
+    }
+
     fn clear_selection(&mut self) {
         self.selected.clear();
         self.selected_torrents.clear();
@@ -3678,7 +3741,7 @@ impl App {
             Key::Named(Named::Escape) => {
                 self.context = None;
                 self.clear_selection();
-                self.status = "Selection cleared".to_owned();
+                self.status = i18n::t("Selection cleared").to_owned();
                 Task::none()
             }
             Key::Named(Named::ArrowDown) => self.move_active(1),
@@ -7782,17 +7845,23 @@ impl App {
 
     fn main_view(&self) -> Element<'_, Message> {
         let content: Element<Message> = match self.view {
-            View::Torrents => column![
-                self.toolbar_view(),
-                self.select_all_hint(),
-                // The table canvas paints every loaded row; without a clip the
-                // rows run under the details panel and show through it.
-                container(self.table_view()).height(Length::Fill).clip(true),
-                self.details_panel()
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+            View::Torrents => {
+                let mut stack = column![
+                    self.toolbar_view(),
+                    self.select_all_hint(),
+                    // The table canvas paints every loaded row; without a clip
+                    // the rows run under the details panel and show through it.
+                    container(self.table_view()).height(Length::Fill).clip(true),
+                ];
+                // Nothing selected: the table keeps the full height.
+                if !self.selected.is_empty() {
+                    stack = stack.push(self.details_panel());
+                }
+                stack
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            }
             View::Import => self.import_view(),
         };
         row![self.sidebar_view(), content]
@@ -8939,11 +9008,14 @@ impl App {
         );
         container(
             row![
-                text("●").size(11).color(if self.client.is_some() {
-                    theme::downloading()
-                } else {
-                    theme::error()
-                }),
+                status_dot(
+                    if self.client.is_some() {
+                        theme::downloading()
+                    } else {
+                        theme::error()
+                    },
+                    8.0,
+                ),
                 text(label).size(11).color(color),
                 text(server).size(11).color(theme::text_secondary()),
                 text(self.actor_line()).size(11).color(theme::text_muted()),
@@ -9130,6 +9202,25 @@ fn portmap_line(status: Option<&ServerStatus>) -> Element<'static, Message> {
     text(label).size(11).color(color).into()
 }
 
+/// A small filled circle; the font may lack the `●` glyph, so draw it.
+fn status_dot<'a>(color: Color, size: f32) -> Element<'a, Message> {
+    container(iced::widget::Space::new(
+        Length::Fixed(size),
+        Length::Fixed(size),
+    ))
+    .width(Length::Fixed(size))
+    .height(Length::Fixed(size))
+    .style(move |_theme: &iced::Theme| container::Style {
+        background: Some(color.into()),
+        border: iced::Border {
+            radius: (size / 2.0).into(),
+            ..iced::Border::default()
+        },
+        ..container::Style::default()
+    })
+    .into()
+}
+
 fn port_badge(status: Option<&ServerStatus>) -> Element<'static, Message> {
     let (color, hint) = match status {
         None => (theme::text_muted(), i18n::t("Incoming port: unknown")),
@@ -9153,7 +9244,7 @@ fn port_badge(status: Option<&ServerStatus>) -> Element<'static, Message> {
     button(
         tooltip(
             row![
-                text("●").size(9).color(color),
+                status_dot(color, 7.0),
                 text(label).size(11).color(theme::text_secondary()),
             ]
             .spacing(4)
@@ -9190,7 +9281,7 @@ fn scheduler_icon(status: Option<&ServerStatus>) -> Element<'_, Message> {
     };
     button(
         tooltip(
-            text(glyph::HOURGLASS)
+            text(glyph::QUEUED)
                 .font(icons::solid())
                 .size(12.0)
                 .color(color),
@@ -10347,6 +10438,20 @@ fn main() -> iced::Result {
         return Ok(());
     }
     let _telemetry = ferrent_telemetry::init("ferrent-gui");
+    // The window opens at the last size and place; the config is read here
+    // because the window is created before the app state exists.
+    let startup = GuiConfig::load(&GuiConfig::default_path()).unwrap_or_default();
+    let window_size = startup.window.as_ref().map_or(Size::new(1440.0, 900.0), |w| {
+        Size::new(w.width.max(640.0), w.height.max(480.0))
+    });
+    let window_position = startup
+        .window
+        .as_ref()
+        .and_then(|w| match (w.x, w.y) {
+            (Some(x), Some(y)) => Some(iced::window::Position::Specific(Point::new(x, y))),
+            _ => None,
+        })
+        .unwrap_or_default();
     let app = iced::application("Ferrent", App::update, App::view)
         .theme(|_state| theme::iced_theme())
         .default_font(theme::regular())
@@ -10356,7 +10461,8 @@ fn main() -> iced::Result {
         .font(icons::SOLID_BYTES)
         .subscription(App::subscription)
         .window(iced::window::Settings {
-            size: Size::new(1440.0, 900.0),
+            size: window_size,
+            position: window_position,
             icon: iced::window::icon::from_file_data(theme::ICON_BYTES, None).ok(),
             platform_specific: window_platform_specific(),
             ..iced::window::Settings::default()

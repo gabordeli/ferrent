@@ -75,12 +75,14 @@ pub enum Column {
     Upload,
     Seeds,
     Peers,
+    /// Seeder-to-leecher ratio: more seeds per leecher is healthier.
+    Ratio,
     Eta,
 }
 
 impl Column {
     /// Every column, in display order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Position,
         Self::Name,
         Self::Label,
@@ -92,6 +94,7 @@ impl Column {
         Self::Upload,
         Self::Seeds,
         Self::Peers,
+        Self::Ratio,
         Self::Eta,
     ];
 
@@ -109,8 +112,35 @@ impl Column {
             Self::Upload => crate::i18n::t("UP"),
             Self::Seeds => crate::i18n::t("SEEDS"),
             Self::Peers => crate::i18n::t("PEERS"),
+            Self::Ratio => crate::i18n::t("SEED / PEER"),
             Self::Eta => crate::i18n::t("ETA"),
         }
+    }
+
+    /// Stable identifier for the GUI config file.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Position => "position",
+            Self::Name => "name",
+            Self::Label => "label",
+            Self::Size => "size",
+            Self::SavePath => "save_path",
+            Self::State => "state",
+            Self::Progress => "progress",
+            Self::Download => "download",
+            Self::Upload => "upload",
+            Self::Seeds => "seeds",
+            Self::Peers => "peers",
+            Self::Ratio => "ratio",
+            Self::Eta => "eta",
+        }
+    }
+
+    /// Inverse of [`Column::key`]; unknown keys are ignored.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|column| column.key() == key)
     }
 
     #[must_use]
@@ -137,6 +167,7 @@ impl Column {
             Self::Progress => 128.0,
             Self::Download | Self::Upload => 86.0,
             Self::Seeds | Self::Peers => 52.0,
+            Self::Ratio => 64.0,
             Self::Eta => 52.0,
         }
     }
@@ -168,6 +199,7 @@ impl Column {
                 | Self::Upload
                 | Self::Seeds
                 | Self::Peers
+                | Self::Ratio
                 | Self::Eta
         )
     }
@@ -222,6 +254,34 @@ impl ColumnLayout {
         } else {
             self.hidden.insert(column);
         }
+    }
+
+    /// The persisted shape: hidden column keys and explicit widths.
+    #[must_use]
+    pub fn snapshot(&self) -> (Vec<String>, std::collections::BTreeMap<String, f32>) {
+        let hidden = self.hidden.iter().map(|column| column.key().to_owned()).collect();
+        let widths = self
+            .widths
+            .iter()
+            .map(|(column, width)| (column.key().to_owned(), *width))
+            .collect();
+        (hidden, widths)
+    }
+
+    /// Applies a persisted shape; unknown keys are skipped.
+    pub fn restore(
+        &mut self,
+        hidden: &[String],
+        widths: &std::collections::BTreeMap<String, f32>,
+    ) {
+        self.hidden = hidden
+            .iter()
+            .filter_map(|key| Column::from_key(key))
+            .collect();
+        self.widths = widths
+            .iter()
+            .filter_map(|(key, width)| Column::from_key(key).map(|column| (column, *width)))
+            .collect();
     }
 
     pub fn set_width(&mut self, column: Column, width: f32) {
@@ -549,6 +609,27 @@ pub struct TableState {
 }
 
 impl canvas::Program<TableMessage> for Table<'_> {
+    /// The header boundary shows the horizontal-resize cursor, so the drag
+    /// target is discoverable instead of a hidden 4px strip.
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        bounds: iced::Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if let Some(point) = cursor.position_in(bounds)
+            && point.y < HEADER_HEIGHT
+            && (self.resizing.is_some()
+                || self
+                    .layout
+                    .resize_handle(point.x, bounds.width, self.hscroll)
+                    .is_some())
+        {
+            return mouse::Interaction::ResizingHorizontally;
+        }
+        mouse::Interaction::default()
+    }
+
     type State = TableState;
 
     fn update(
@@ -1055,6 +1136,12 @@ fn draw_row(
             Column::Upload => (format_rate(torrent.upload_rate), text_main(), 11.0, mono),
             Column::Seeds => (torrent.seeds.to_string(), text_dim(), 11.0, mono),
             Column::Peers => (torrent.peers.to_string(), text_dim(), 11.0, mono),
+            Column::Ratio => (
+                ratio_label(torrent.seeds, torrent.peers),
+                text_dim(),
+                11.0,
+                mono,
+            ),
             Column::Eta => (format_eta(torrent.eta_seconds), text_dim(), 11.0, mono),
         };
         let (x, horizontal) = if slot.column.right_aligned() {
@@ -1091,6 +1178,17 @@ fn format_eta(seconds: u32) -> String {
         format!("{}h", seconds / 3600)
     } else {
         format!("{}d", seconds / 86_400)
+    }
+}
+
+/// Seeders per leecher: a well-seeded swarm gives a high number, an
+/// empty one a dash. No leechers at all reads as infinity.
+#[must_use]
+pub fn ratio_label(seeds: u32, peers: u32) -> String {
+    match (seeds, peers) {
+        (0, 0) => "–".to_owned(),
+        (_, 0) => "∞".to_owned(),
+        (seeds, peers) => format!("{:.1}", f64::from(seeds) / f64::from(peers)),
     }
 }
 
@@ -1199,6 +1297,64 @@ fn wheel_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ratio_favours_a_seeded_swarm() {
+        assert_eq!(ratio_label(0, 0), "–");
+        assert_eq!(ratio_label(4, 0), "∞");
+        assert_eq!(ratio_label(38, 4), "9.5");
+        assert_eq!(ratio_label(13, 15), "0.9");
+    }
+
+    #[test]
+    fn column_keys_round_trip() {
+        for column in Column::ALL {
+            assert_eq!(Column::from_key(column.key()), Some(column));
+        }
+        assert_eq!(Column::from_key("nope"), None);
+    }
+
+    #[test]
+    fn the_layout_snapshot_restores_the_shape() {
+        let mut layout = ColumnLayout::new();
+        layout.toggle(Column::Peers);
+        layout.set_width(Column::Size, 120.0);
+        let (hidden, widths) = layout.snapshot();
+        assert_eq!(hidden, vec!["peers".to_owned()]);
+        assert_eq!(widths.get("size").copied(), Some(120.0));
+
+        let mut restored = ColumnLayout::new();
+        restored.restore(&hidden, &widths);
+        assert!(!restored.is_visible(Column::Peers));
+        assert_eq!(restored.width_of(Column::Size), 120.0);
+        // Every other column keeps its default.
+        assert!(restored.is_visible(Column::Seeds));
+        assert_eq!(restored.width_of(Column::Seeds), 52.0);
+    }
+
+    #[test]
+    fn the_header_edge_is_a_resize_grab() {
+        let layout = ColumnLayout::new();
+        let slots = layout.slots(1400.0);
+        let size = slots
+            .iter()
+            .find(|slot| slot.column == Column::Size)
+            .expect("size column");
+        let edge = size.x + size.width;
+        assert_eq!(
+            layout.resize_handle(edge - 1.0, 1400.0, 0.0),
+            Some(Column::Size)
+        );
+        // The grab zone is symmetric; past it the pointer is back to normal.
+        assert_eq!(
+            layout.resize_handle(edge + RESIZE_GRAB - 1.0, 1400.0, 0.0),
+            Some(Column::Size)
+        );
+        assert_eq!(
+            layout.resize_handle(edge + RESIZE_GRAB + 1.0, 1400.0, 0.0),
+            None
+        );
+    }
 
     #[test]
     fn a_wheel_over_the_sidebar_leaves_the_table_alone() {
