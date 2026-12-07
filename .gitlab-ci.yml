@@ -232,9 +232,12 @@ release-deb:
     - ': "${GITHUB_RELEASE_TOKEN:?set the GITHUB_RELEASE_TOKEN CI variable}"'
     - GITHUB_TOKEN="$GITHUB_RELEASE_TOKEN" packaging/apt/publish-github-release.sh "$tag" target/debian-dist
     - bash packaging/apt/publish-gitlab.sh target/debian-dist
+  # The three packages live on the GitHub release and in the registry; the
+  # job artifact only feeds the AppImage smoke, and the full set is above the
+  # instance's artifact limit (413 Request Entity Too Large).
   artifacts:
     paths:
-      - target/debian-dist/*.deb
+      - target/debian-dist/ferrent_1*_amd64.deb
     expire_in: 30 days
 
 # The GUI AppImage comes from the same release commit and lands next to the
@@ -259,7 +262,7 @@ release-appimage:
     - packaging/appimage/container-build.sh debian:12
     # Smoke: install the daemon from the .deb, then let the AppImage connect to
     # it under Xvfb. `rows=` in the output is the proof of the TLS profile.
-    - deb=$(ls target/debian-dist/ferrent_*_amd64.deb | head -1)
+    - deb=$(ls target/debian-dist/ferrent_1*_amd64.deb | head -1)
     - docker run --rm -v "$CI_PROJECT_DIR:/src" -w /src debian:12
         sh -c 'apt-get update -qq
         && apt-get install -y -qq --no-install-recommends xvfb xauth
