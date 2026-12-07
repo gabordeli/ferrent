@@ -1,31 +1,31 @@
 Architectures: amd64 arm64
 Codename: stable
 Components: main
-Date: Sun, 06 Dec 2026 21:56:46 +0000
+Date: Mon, 07 Dec 2026 07:23:23 +0000
 Description: Ferrent BitTorrent daemon packages
 Label: Ferrent
 Origin: Ferrent
 Suite: stable
 MD5Sum:
- e5874a34c64c36a5643a7e01fa0e67b0              192 Release
+ 40ae3df18a26647f9de21b47ef2de278              192 Release
  d1582732e8f610ae6afa8186388ea1cf             1409 main/binary-amd64/Packages
  71c295f503d77f15cf7d4dfbf476b4a4              697 main/binary-amd64/Packages.gz
  bf22270c08a291d9e2742ca5c2b29168              751 main/binary-arm64/Packages
  e5e6becea7da838d7ad758d585380412              505 main/binary-arm64/Packages.gz
 SHA1:
- 2509fee4ba5b11b8f714bfbc0784b3d4a57e8a98              192 Release
+ 721d0982767341952d54655896dcfc284605fd98              192 Release
  80a8eae7096f235ddc6660b332c92e093812a9aa             1409 main/binary-amd64/Packages
  3633217b3fe51e5d5fce4c067915eae5dd8bcde9              697 main/binary-amd64/Packages.gz
  fe7ec022bd30249de397bcd64411f3279814054c              751 main/binary-arm64/Packages
  1481d65822e5e76ea4e69e4991206ca580ddbe8b              505 main/binary-arm64/Packages.gz
 SHA256:
- 7e93cf5778afcca1f7bc249ca7b077e9d4613666b4e6551c8bd19ac02e0ade76              192 Release
+ 989dff71d6b02a95cce7cb8a23661aa77fdb990abc63fb59ca0a59fe62ebb3b1              192 Release
  9291350f965ef72b95c8ca6184205b8949b0c387ba697c9eca5dd60d949b2199             1409 main/binary-amd64/Packages
  f1fce68b983a50e78009410dc0a1cacc293960a9773b337a1efa447b30f2362e              697 main/binary-amd64/Packages.gz
  56dd481549e8fd0b241b1ef927989cc7ae5672a469d4f1dedc8fb5a602c90db0              751 main/binary-arm64/Packages
  91e20bcd2d1808f6879ecddfbc525ae0d18edd934d730b43f8923728dd63aa92              505 main/binary-arm64/Packages.gz
 SHA512:
- ae00f7cf0822fdcc09f4bfd64db3cde0d667df91ed0307fb25a3ffd42867c73e2114d5d206aaa9b0d6d660b7f4cf19f9defeb468ca8a139696c5d3d0603a9c85              192 Release
+ 2e2251b0fba1c0dc77d364ec818ac88853d4c33dbb19a09c3fe7c0e2cb5226f3b43f89fad36e8b252659a0bb369f184eb1e44479e9240222af64b4c67129f3f0              192 Release
  ac32586850744eb82d02b9c8ba93bba556bfd774cc3e7b46906680a65be6742faea3499d1ea0c1e3bfe34e4e9c6a816eebca29b3b8754fac4359674917460cd5             1409 main/binary-amd64/Packages
  66a531ede969b1bf9d49152e6124110852c29088c32b42af7f5e9b76427509e61a68948fb7dc256fe80a4cbafe7da422823a0a04c5825f3bbd6e7f6a139c8061              697 main/binary-amd64/Packages.gz
  8d3df867ca485f319d813e7b886266171de5b826f6994880e855713fc1bb69af3698bea34c27398ff7e162dd76ee06a6747ec686371986871ed1691064216200              751 main/binary-arm64/Packages
