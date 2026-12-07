@@ -108,3 +108,32 @@ pub async fn add(
         .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
     Ok(response.into_inner().id)
 }
+
+/// Sends a magnet link; the daemon fetches the metadata from the swarm.
+///
+/// The name is the caller's guess (the link's `dn`, or the info hash): the
+/// daemon keeps it as the display name until the metadata arrives.
+pub async fn add_magnet(
+    client: &AuthClient,
+    uri: &str,
+    save_path: &str,
+    display_name: &str,
+    label: &str,
+) -> Result<u64, String> {
+    let mut client = client.clone();
+    let response = client
+        .add_torrent(AddTorrentRequest {
+            name: display_name.trim().to_owned(),
+            metainfo: Vec::new(),
+            save_path: save_path.to_owned(),
+            total_bytes: 0,
+            label: label.to_owned(),
+            magnet: uri.trim().to_owned(),
+            sequential: false,
+            resume_data: Vec::new(),
+            torrent_url: String::new(),
+        })
+        .await
+        .map_err(|error| format!("{:?}: {}", error.code(), error.message()))?;
+    Ok(response.into_inner().id)
+}

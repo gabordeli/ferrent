@@ -1,7 +1,8 @@
 #!/bin/sh
-# Refresh the desktop database so "Open with" lists Ferrent for .torrent files,
-# and make it the handler for the user who ran the install: apt runs as root,
-# so a plain `xdg-mime default` would write the root account's config.
+# Refresh the desktop database so "Open with" lists Ferrent for .torrent files
+# and magnet links, and make it the handler for the user who ran the install:
+# apt runs as root, so a plain `xdg-mime default` would write the root
+# account's config.
 set -e
 
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -9,13 +10,14 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 if command -v xdg-mime >/dev/null 2>&1; then
-    if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ] &&
-        command -v sudo >/dev/null 2>&1; then
-        sudo -u "$SUDO_USER" xdg-mime default ferrent.desktop \
-            application/x-bittorrent || true
-    else
-        xdg-mime default ferrent.desktop application/x-bittorrent || true
-    fi
+    for mime in application/x-bittorrent x-scheme-handler/magnet; do
+        if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ] &&
+            command -v sudo >/dev/null 2>&1; then
+            sudo -u "$SUDO_USER" xdg-mime default ferrent.desktop "$mime" || true
+        else
+            xdg-mime default ferrent.desktop "$mime" || true
+        fi
+    done
 fi
 
 exit 0

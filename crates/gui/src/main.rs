@@ -253,6 +253,8 @@ enum Message {
         result: Result<(Vec<u8>, String), String>,
     },
     AddNameChanged(String),
+    /// The Add dialog's source field: a `.torrent` path or a magnet link.
+    AddPathChanged(String),
     AddConfirmed,
     PickTorrent,
     TorrentPicked(Option<PathBuf>),
@@ -802,16 +804,18 @@ impl Default for App {
             measure_finished: false,
             frames: 0,
         };
-        // A .torrent handed over by the desktop (double-click, "Open with")
-        // arrives as the first positional argument: open the Add modal with it.
-        // It only prepares the form; the daemon still needs to be connected.
-        if let Some(path) = std::env::args_os().skip(1).map(PathBuf::from).find(|path| {
-            !path.to_string_lossy().starts_with('-')
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
-        }) {
-            app.prepare_add(path);
+        // A .torrent or a magnet handed over by the desktop (double-click,
+        // "Open with") arrives as the first positional argument: open the Add
+        // modal with it. It only prepares the form; the daemon still needs to
+        // be connected.
+        if let Some(arg) = std::env::args_os()
+            .skip(1)
+            .find_map(|arg| torrent_arg(&arg.to_string_lossy()))
+        {
+            match arg {
+                TorrentArg::Path(path) => app.prepare_add(path),
+                TorrentArg::Magnet(uri) => app.prepare_add_magnet(uri),
+            }
         }
         app
     }
@@ -1344,6 +1348,10 @@ impl App {
                 self.add_name = value;
                 Task::none()
             }
+            Message::AddPathChanged(value) => {
+                self.add_path = value;
+                Task::none()
+            }
             Message::AddConfirmed => self.confirm_add_torrent(),
             Message::PickTorrent => self.pick_torrent(),
             Message::TorrentPicked(path) => self.torrent_picked(path),
@@ -1396,11 +1404,14 @@ impl App {
                 Task::none()
             }
             Message::InstancePaths(paths) => {
-                if let Some(path) = paths.into_iter().find(|path| {
-                    path.extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
-                }) {
-                    self.prepare_add(path);
+                if let Some(arg) = paths
+                    .iter()
+                    .find_map(|path| torrent_arg(&path.to_string_lossy()))
+                {
+                    match arg {
+                        TorrentArg::Path(path) => self.prepare_add(path),
+                        TorrentArg::Magnet(uri) => self.prepare_add_magnet(uri),
+                    }
                 }
                 iced::window::get_oldest().and_then(iced::window::gain_focus)
             }
@@ -3316,20 +3327,27 @@ impl App {
         if self.add_in_flight {
             return Task::none();
         }
-        let path = self.add_path.trim().to_owned();
+        let source = self.add_path.trim().to_owned();
         let save_path = self.add_save_path.trim().to_owned();
-        if path.is_empty() {
-            self.status = "Choose a .torrent path first".to_owned();
+        if source.is_empty() {
+            self.status = i18n::t("Choose a .torrent file or paste a magnet link first").to_owned();
             return Task::none();
         }
         let Some(client) = self.client.clone() else {
             return Task::none();
         };
         self.add_in_flight = true;
-        self.status = format!("Adding {path}...");
-        let path = PathBuf::from(path);
         let name = self.add_name.trim().to_owned();
         let label = self.add_label.trim().to_owned();
+        if source.to_ascii_lowercase().starts_with("magnet:") {
+            self.status = i18n::t_fmt("Adding {}", &[source.as_str()]);
+            return Task::perform(
+                async move { actions::add_magnet(&client, &source, &save_path, &name, &label).await },
+                Message::TorrentAdded,
+            );
+        }
+        self.status = i18n::t_fmt("Adding {}", &[source.as_str()]);
+        let path = PathBuf::from(source);
         Task::perform(
             async move { actions::add(&client, &path, &save_path, &name, &label).await },
             Message::TorrentAdded,
@@ -3462,6 +3480,18 @@ impl App {
             .unwrap_or_default()
             .to_owned();
         self.add_path = path.display().to_string();
+        if let Some(staging) = self.staging_for(&self.add_label) {
+            self.add_save_path = staging;
+        }
+        self.refresh_add_hint();
+        self.open_modal(Modal::AddTorrent);
+    }
+
+    /// The same dialog for a magnet link: the name comes from the link (the
+    /// `dn` or the short info hash) and the daemon fetches the metadata.
+    fn prepare_add_magnet(&mut self, uri: String) {
+        self.add_name = magnet_name(&uri);
+        self.add_path = uri;
         if let Some(staging) = self.staging_for(&self.add_label) {
             self.add_save_path = staging;
         }
@@ -7898,13 +7928,15 @@ impl App {
             .into()
         };
         let body = column![
+            text(i18n::t("Torrent file or magnet link"))
+                .size(11)
+                .color(theme::text_muted()),
             row![
-                container(detail_row(
-                    "File",
-                    self.add_path.clone(),
-                    theme::text_muted()
-                ))
-                .width(Length::Fill),
+                text_input("…/file.torrent or magnet:?xt=urn:btih:…", &self.add_path)
+                    .on_input(Message::AddPathChanged)
+                    .padding(6)
+                    .size(12)
+                    .width(Length::Fill),
                 action_button("Create from folder…", Message::AddCreateFolder, false),
             ]
             .spacing(8)
@@ -10798,6 +10830,77 @@ fn state_style(state: ConnectionState) -> (&'static str, Color) {
     }
 }
 
+/// What the desktop handed over: a `.torrent` file or a magnet link.
+///
+/// The desktop entry uses `%U`, so a path arrives as a `file://` URI.
+enum TorrentArg {
+    Path(PathBuf),
+    Magnet(String),
+}
+
+/// Classifies one positional argument from the desktop entry.
+fn torrent_arg(arg: &str) -> Option<TorrentArg> {
+    let arg = arg.trim();
+    if arg.is_empty() || arg.starts_with('-') {
+        return None;
+    }
+    if arg.to_ascii_lowercase().starts_with("magnet:") {
+        return Some(TorrentArg::Magnet(arg.to_owned()));
+    }
+    if arg.len() > 7 && arg[..7].eq_ignore_ascii_case("file://") {
+        let path = PathBuf::from(percent_decode(&arg[7..]));
+        let torrent = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"));
+        return torrent.then_some(TorrentArg::Path(path));
+    }
+    let path = PathBuf::from(arg);
+    let torrent = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"));
+    torrent.then_some(TorrentArg::Path(path))
+}
+
+/// A display name for a magnet: its `dn` parameter, else the short info hash,
+/// so the new row is never nameless while the metadata is on its way.
+fn magnet_name(uri: &str) -> String {
+    if let Some((_, query)) = uri.split_once('?') {
+        for pair in query.split('&') {
+            if let Some(value) = pair.strip_prefix("dn=") {
+                let decoded = percent_decode(value);
+                if !decoded.trim().is_empty() {
+                    return decoded.trim().to_owned();
+                }
+            }
+        }
+    }
+    let lower = uri.to_ascii_lowercase();
+    if let Some(index) = lower.find("urn:btih:") {
+        return uri[index + 9..].chars().take(8).collect();
+    }
+    String::new()
+}
+
+/// `%20`-style escapes in a `file://` URI or a magnet's `dn`.
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+            if let Some(byte) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+                output.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
 fn detail_row<'a>(label: &'a str, value: String, dim: Color) -> Element<'a, Message> {
     row![
         text(i18n::translate(label))
@@ -11245,6 +11348,44 @@ mod status_bar_tests {
         assert!(fields.server.is_empty());
         assert!(fields.ca.is_empty());
         assert!(fields.token.is_empty());
+    }
+
+    #[test]
+    fn the_desktop_hand_over_is_classified() {
+        assert!(matches!(
+            torrent_arg("magnet:?xt=urn:btih:0123456789abcdef"),
+            Some(TorrentArg::Magnet(_))
+        ));
+        assert!(
+            matches!(
+                torrent_arg("MAGNET:?xt=urn:btih:0123"),
+                Some(TorrentArg::Magnet(_))
+            ),
+            "the scheme is case insensitive"
+        );
+        let Some(TorrentArg::Path(path)) = torrent_arg("file:///tmp/a%20b.torrent") else {
+            panic!("a file URI must become a path");
+        };
+        assert_eq!(path, PathBuf::from("/tmp/a b.torrent"));
+        assert!(matches!(
+            torrent_arg("/tmp/x.torrent"),
+            Some(TorrentArg::Path(_))
+        ));
+        assert!(torrent_arg("/tmp/x.txt").is_none());
+        assert!(torrent_arg("--measure").is_none());
+    }
+
+    #[test]
+    fn a_magnet_names_itself_from_dn_or_the_hash() {
+        assert_eq!(
+            magnet_name("magnet:?xt=urn:btih:0123456789abcdef&dn=Some%20File"),
+            "Some File"
+        );
+        assert_eq!(
+            magnet_name("magnet:?xt=urn:btih:0123456789abcdef"),
+            "01234567",
+            "without dn the short hash keeps the row identifiable"
+        );
     }
 
     #[test]

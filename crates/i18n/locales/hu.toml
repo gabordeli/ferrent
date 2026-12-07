@@ -705,3 +705,5 @@
 "Scan failed: {}" = "Keresés sikertelen: {}"
 "Certificate saved to {}" = "Tanúsítvány elmentve: {}"
 "Use" = "Használ"
+"Torrent file or magnet link" = "Torrent fájl vagy magnet link"
+"Choose a .torrent file or paste a magnet link first" = "Válassz .torrent fájlt, vagy illessz be magnet linket"
