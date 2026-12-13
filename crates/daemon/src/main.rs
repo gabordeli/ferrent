@@ -13,7 +13,7 @@ use ferrent_daemon::control::TorrentControl;
 use ferrent_daemon::labels::LabelState;
 use ferrent_daemon::persist;
 use ferrent_daemon::rpc::{AppState, TlsMaterial, bind_subjects, serve, spawn_mirror};
-use ferrent_daemon::state::{StateMirror, TorrentQuery};
+use ferrent_daemon::state::{StateMirror, TorrentQuery, fastresume_targets};
 use ferrent_daemon::store::{RedbStore, StateStore};
 #[cfg(feature = "libtorrent")]
 use ferrent_engine::LibtorrentEngine;
@@ -325,20 +325,20 @@ async fn shutdown_signal() -> Result<(), Box<dyn Error>> {
 }
 
 async fn save_fastresumes(state: Arc<AppState>) {
-    let ids: Vec<u64> = state
-        .mirror_handle()
-        .query(&TorrentQuery {
-            sort: ferrent_daemon::state::TorrentSort::Queue,
-            ..TorrentQuery::default()
-        })
-        .into_iter()
-        .map(|torrent| torrent.id)
-        .collect();
+    let snapshot = state.mirror_handle().query(&TorrentQuery {
+        sort: ferrent_daemon::state::TorrentSort::Queue,
+        ..TorrentQuery::default()
+    });
+    let order: Vec<u64> = snapshot.iter().map(|torrent| torrent.id).collect();
+    let (ids, checking) = fastresume_targets(&snapshot);
 
     let engine = state.engine_handle();
     let store = state.store_handle();
     let _ = tokio::task::spawn_blocking(move || {
         let mut engine = engine.lock().expect("engine mutex poisoned");
+        if checking > 0 {
+            println!("fastresume: keeping the previous blob for {checking} checking torrent(s)");
+        }
         for id in &ids {
             let _ = engine.request_resume_data(*id);
         }
@@ -373,7 +373,7 @@ async fn save_fastresumes(state: Arc<AppState>) {
                 ids.len()
             );
         }
-        if let Err(error) = persist::save_queue_order(&mut **store, &ids) {
+        if let Err(error) = persist::save_queue_order(&mut **store, &order) {
             eprintln!("failed to save queue order: {error}");
         }
     })

@@ -14,6 +14,26 @@ use tokio::sync::broadcast;
 /// How often the writer publishes a new snapshot to readers.
 pub const PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
 
+/// IDs whose resume data is safe to save on shutdown.
+///
+/// A torrent that is still checking can hand back resume data that forces a
+/// full recheck on the next start. Writing that blob over the previous one
+/// turns a restart into hours of disk reads, so checking torrents keep their
+/// older resume data instead.
+#[must_use]
+pub fn fastresume_targets(torrents: &[TorrentStatus]) -> (Vec<TorrentId>, usize) {
+    let mut ids = Vec::with_capacity(torrents.len());
+    let mut skipped = 0;
+    for torrent in torrents {
+        if torrent.state == TorrentState::Checking {
+            skipped += 1;
+        } else {
+            ids.push(torrent.id);
+        }
+    }
+    (ids, skipped)
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TorrentSort {
     #[default]
@@ -494,6 +514,16 @@ mod tests {
             first_piece: false,
             last_piece: false,
         }
+    }
+
+    #[test]
+    fn checking_torrents_keep_their_previous_fastresume() {
+        let mut checking = status(1, "checking");
+        checking.state = TorrentState::Checking;
+        let ready = status(2, "ready");
+        let (ids, skipped) = fastresume_targets(&[checking, ready]);
+        assert_eq!(ids, vec![2]);
+        assert_eq!(skipped, 1);
     }
 
     #[test]
