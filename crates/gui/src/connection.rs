@@ -119,6 +119,10 @@ pub struct ServerStatus {
     pub actor: String,
     /// "viewer", "operator" or "admin".
     pub role: String,
+    /// Resident memory of the daemon process; seeding keeps file cache live.
+    pub process_rss_bytes: u64,
+    /// File-backed page cache charged to the daemon's cgroup.
+    pub process_cache_bytes: u64,
 }
 
 /// Result of the daemon's connection self-test.
@@ -205,6 +209,8 @@ pub async fn status(client: &AuthClient) -> Result<ServerStatus, String> {
         portmap_enabled: response.portmap_enabled,
         actor: response.actor,
         role: response.role,
+        process_rss_bytes: response.process_rss_bytes,
+        process_cache_bytes: response.process_cache_bytes,
     })
 }
 
@@ -763,7 +769,12 @@ pub async fn delete_user(client: &AuthClient, name: &str) -> Result<(), String> 
 }
 
 /// Creates or updates one label definition.
-pub async fn save_label(client: &AuthClient, label: Label, create: bool) -> Result<Label, String> {
+pub async fn save_label(
+    client: &AuthClient,
+    label: Label,
+    create: bool,
+    old_name: &str,
+) -> Result<Label, String> {
     let mut client = client.clone();
     let response = if create {
         client
@@ -771,7 +782,10 @@ pub async fn save_label(client: &AuthClient, label: Label, create: bool) -> Resu
             .await
     } else {
         client
-            .update_label(UpdateLabelRequest { label: Some(label) })
+            .update_label(UpdateLabelRequest {
+                label: Some(label),
+                old_name: old_name.to_owned(),
+            })
             .await
     };
     Ok(response

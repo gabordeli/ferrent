@@ -139,6 +139,40 @@ impl LabelState {
         Ok(())
     }
 
+    /// Replaces `old` with `label`, carrying every assignment over.
+    ///
+    /// Returns the affected torrents so the caller can persist the new label
+    /// on each record and re-apply the label limits.
+    pub fn rename(&mut self, old: &str, label: Label) -> Result<Vec<TorrentId>, String> {
+        label.validate()?;
+        if old == label.name {
+            self.labels.insert(label.name.clone(), label);
+            return Ok(Vec::new());
+        }
+        if !self.labels.contains_key(old) {
+            return Err(format!("label {old:?} does not exist"));
+        }
+        if self.labels.contains_key(&label.name) {
+            return Err(format!("label {:?} already exists", label.name));
+        }
+        let new_name = label.name.clone();
+        self.labels.remove(old);
+        self.labels.insert(new_name.clone(), label);
+        let affected: Vec<TorrentId> = self
+            .assignments
+            .iter_mut()
+            .filter_map(|(id, name)| {
+                if name.as_str() == old {
+                    *name = new_name.clone();
+                    Some(*id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Ok(affected)
+    }
+
     /// Removes a label and every assignment to it; returns the affected torrents.
     pub fn remove(&mut self, name: &str) -> Vec<TorrentId> {
         self.labels.remove(name);
@@ -315,6 +349,34 @@ mod tests {
 
         state.assign(1, None).expect("unassign");
         assert_eq!(state.limits(1), manual, "manual override must stay");
+    }
+
+    #[test]
+    fn renaming_a_label_carries_the_assignments() {
+        let mut state = LabelState::default();
+        state.upsert(label("movies", None)).expect("label");
+        state.assign(4, Some("movies".to_owned())).expect("assign");
+
+        let mut renamed = label("films", None);
+        renamed.color = "#112233".to_owned();
+        let affected = state.rename("movies", renamed).expect("rename");
+
+        assert_eq!(affected, vec![4]);
+        assert!(state.get("movies").is_none());
+        assert_eq!(state.get("films").expect("renamed").color, "#112233");
+        assert_eq!(state.label(4), Some("films"));
+    }
+
+    #[test]
+    fn renaming_onto_an_existing_name_is_rejected() {
+        let mut state = LabelState::default();
+        state.upsert(label("movies", None)).expect("movies");
+        state.upsert(label("films", None)).expect("films");
+        let error = state
+            .rename("movies", label("films", None))
+            .expect_err("duplicate name");
+        assert!(error.contains("already exists"));
+        assert_eq!(state.label(0), None);
     }
 
     #[test]

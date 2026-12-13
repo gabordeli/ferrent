@@ -65,7 +65,7 @@ pub fn render(
     out
 }
 
-fn rss_bytes() -> u64 {
+pub(crate) fn rss_bytes() -> u64 {
     let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
         return 0;
     };
@@ -75,6 +75,29 @@ fn rss_bytes() -> u64 {
         .and_then(|value| value.split_whitespace().next())
         .and_then(|kb| kb.parse::<u64>().ok())
         .map_or(0, |kb| kb * 1024)
+}
+
+/// File-backed page cache charged to this process' cgroup. libtorrent 2.x
+/// leaves the disk cache to the kernel, so the service cgroup is where the
+/// seeding cost shows up; `0` when cgroup v2 is not available.
+pub(crate) fn cache_bytes() -> u64 {
+    let Ok(cgroup) = std::fs::read_to_string("/proc/self/cgroup") else {
+        return 0;
+    };
+    let Some(path) = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .map(str::trim)
+    else {
+        return 0;
+    };
+    let Ok(stat) = std::fs::read_to_string(format!("/sys/fs/cgroup{path}/memory.stat")) else {
+        return 0;
+    };
+    stat.lines()
+        .find_map(|line| line.strip_prefix("file "))
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0)
 }
 
 fn open_fds() -> usize {

@@ -1590,9 +1590,11 @@ impl SchedulerLevel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulerForm {
     pub enabled: bool,
-    pub timezone: String,
     pub download_rate_limit: String,
     pub upload_rate_limit: String,
+    /// Session queue caps, edited next to the rate limits.
+    pub active_downloads: String,
+    pub active_seeds: String,
     pub pause_seeding: bool,
     /// Seven rows (Monday first) of 24 cells.
     pub grid: Vec<Vec<SchedulerLevel>>,
@@ -1602,9 +1604,10 @@ impl Default for SchedulerForm {
     fn default() -> Self {
         Self {
             enabled: false,
-            timezone: "UTC".to_owned(),
             download_rate_limit: "0".to_owned(),
             upload_rate_limit: "0".to_owned(),
+            active_downloads: "0".to_owned(),
+            active_seeds: "0".to_owned(),
             pause_seeding: true,
             grid: vec![vec![SchedulerLevel::Green; 24]; 7],
         }
@@ -1617,18 +1620,26 @@ impl SchedulerForm {
         let doc: DocumentMut = raw
             .parse()
             .map_err(|error| format!("invalid TOML: {error}"))?;
+        let session = doc.get("session").and_then(Item::as_table);
+        let session_number = |key: &str| {
+            session
+                .and_then(|table| table.get(key))
+                .and_then(Item::as_integer)
+                .unwrap_or(0)
+                .to_string()
+        };
+        // The queue caps live in `[session]`, so they are read even when the
+        // config has no `[scheduler]` table yet.
+        let mut form = Self {
+            active_downloads: session_number("active_downloads"),
+            active_seeds: session_number("active_seeds"),
+            ..Self::default()
+        };
         let Some(item) = doc.get("scheduler") else {
-            return Ok(Self::default());
+            return Ok(form);
         };
         let Item::Table(table) = item else {
             return Err("scheduler must be a table".to_owned());
-        };
-        let text = |key: &str, fallback: &str| {
-            table
-                .get(key)
-                .and_then(Item::as_str)
-                .unwrap_or(fallback)
-                .to_owned()
         };
         let number = |key: &str| {
             table
@@ -1639,14 +1650,10 @@ impl SchedulerForm {
         };
         let flag =
             |key: &str, default: bool| table.get(key).and_then(Item::as_bool).unwrap_or(default);
-        let mut form = Self {
-            enabled: flag("enabled", false),
-            timezone: text("timezone", "UTC"),
-            download_rate_limit: number("download_rate_limit"),
-            upload_rate_limit: number("upload_rate_limit"),
-            pause_seeding: flag("pause_seeding", true),
-            grid: vec![vec![SchedulerLevel::Green; 24]; 7],
-        };
+        form.enabled = flag("enabled", false);
+        form.download_rate_limit = number("download_rate_limit");
+        form.upload_rate_limit = number("upload_rate_limit");
+        form.pause_seeding = flag("pause_seeding", true);
         if let Some(week) = table.get("week").and_then(Item::as_array) {
             if week.len() != 7 {
                 return Err("scheduler week must have 7 rows".to_owned());
@@ -1670,15 +1677,14 @@ impl SchedulerForm {
 
     /// Checks the form before it is written back.
     pub fn validate(&self) -> Result<(), String> {
-        if self.timezone.trim().is_empty() {
-            return Err("Scheduler timezone must not be empty".to_owned());
-        }
         if self.grid.len() != 7 || self.grid.iter().any(|row| row.len() != 24) {
             return Err("Scheduler grid must be 7×24".to_owned());
         }
         for (label, text) in [
             ("Download limit", &self.download_rate_limit),
             ("Upload limit", &self.upload_rate_limit),
+            ("Active downloads", &self.active_downloads),
+            ("Active seeds", &self.active_seeds),
         ] {
             if !text.trim().is_empty() {
                 text.trim()
@@ -1698,7 +1704,9 @@ impl SchedulerForm {
         );
         let mut table = Table::new();
         table["enabled"] = value(self.enabled);
-        table["timezone"] = value(self.timezone.trim());
+        // The grid is evaluated in UTC; the timezone field was more
+        // confusion than value, so a save pins it.
+        table["timezone"] = value("UTC");
         table["download_rate_limit"] = value(limits.0);
         table["upload_rate_limit"] = value(limits.1);
         table["pause_seeding"] = value(self.pause_seeding);
@@ -1708,6 +1716,18 @@ impl SchedulerForm {
         }
         table["week"] = value(week);
         doc["scheduler"] = Item::Table(table);
+
+        // The queue caps live in `[session]`, next to the rate limits in the
+        // UI. Keep the rest of the session table as the form rendered it.
+        let mut session = doc
+            .get("session")
+            .and_then(Item::as_table)
+            .cloned()
+            .unwrap_or_default();
+        session["active_downloads"] =
+            value(self.active_downloads.trim().parse::<i64>().unwrap_or(0));
+        session["active_seeds"] = value(self.active_seeds.trim().parse::<i64>().unwrap_or(0));
+        doc["session"] = Item::Table(session);
         Ok(())
     }
 

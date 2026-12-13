@@ -645,12 +645,33 @@ impl Ferrent for FerrentService {
         }
         // The client knows the size only for magnets; a metainfo add gets it
         // from the info dictionary, which the preallocate gate needs.
-        let total_bytes = if request.total_bytes > 0 {
-            request.total_bytes
-        } else {
-            crate::autoadd::Summary::parse(&request.metainfo)
-                .map_or(0, |summary| summary.total_bytes)
-        };
+        let summary = (!request.metainfo.is_empty())
+            .then(|| crate::autoadd::Summary::parse(&request.metainfo).ok())
+            .flatten();
+        let total_bytes = request
+            .total_bytes
+            .max(summary.as_ref().map_or(0, |summary| summary.total_bytes));
+        let compare_name = summary
+            .as_ref()
+            .map_or(request.name.as_str(), |summary| summary.name.as_str());
+        // The engine compares info hashes only. The same release often
+        // circulates as two torrents (different trackers or piece sizes), so
+        // the same payload would be seeded twice from one folder. A complete
+        // torrent with the same name, size and save path already covers the
+        // file; return it instead of adding a second copy.
+        if total_bytes > 0
+            && let Some(existing) = self.state.mirror.all().into_iter().find(|status| {
+                status.progress >= 1.0
+                    && status.total_bytes == total_bytes
+                    && status.name == compare_name
+                    && status.save_path == save_path
+            })
+        {
+            return Ok(Response::new(AddTorrentResponse {
+                id: existing.id,
+                duplicate: true,
+            }));
+        }
         let low = match crate::diskguard::paths::space_gate(&config, &save_path, total_bytes) {
             crate::diskguard::paths::SpaceGate::Ok => None,
             crate::diskguard::paths::SpaceGate::Low(message) => Some(message),
@@ -1218,16 +1239,37 @@ impl Ferrent for FerrentService {
         request: Request<UpdateLabelRequest>,
     ) -> Result<Response<LabelResponse>, Status> {
         self.state.auth.check_write(request.metadata())?;
-        let label = label_from_proto(request.into_inner().label.unwrap_or_default())?;
-        {
+        let request = request.into_inner();
+        let old_name = DomainLabel::normalize_name(&request.old_name);
+        let label = label_from_proto(request.label.unwrap_or_default())?;
+        let affected = {
             let mut state = self.state.labels.lock().expect("label state poisoned");
-            state
-                .upsert(label.clone())
-                .map_err(Status::invalid_argument)?;
-        }
+            if old_name.is_empty() || old_name == label.name {
+                state
+                    .upsert(label.clone())
+                    .map_err(Status::invalid_argument)?;
+                Vec::new()
+            } else {
+                state
+                    .rename(&old_name, label.clone())
+                    .map_err(Status::invalid_argument)?
+            }
+        };
         let persisted = label.clone();
         self.persist(move |store| labels::save_label(store, &persisted))
             .await?;
+        if !old_name.is_empty() && old_name != label.name {
+            let removed = old_name.clone();
+            self.persist(move |store| labels::delete_label(store, &removed))
+                .await?;
+            for id in &affected {
+                let id = *id;
+                let name = label.name.clone();
+                self.persist(move |store| persist::save_torrent_label(store, id, Some(&name)))
+                    .await?;
+            }
+            self.apply_limits_many(&affected).await?;
+        }
         self.apply_auto_labels().await?;
         self.apply_label_limits(&label.name).await?;
         Ok(Response::new(LabelResponse {
@@ -2109,6 +2151,8 @@ impl Ferrent for FerrentService {
                 .is_ok_and(|config| config.network.random_port),
             actor: actor.name,
             role: actor.role.as_str().to_owned(),
+            process_rss_bytes: crate::metrics::rss_bytes(),
+            process_cache_bytes: crate::metrics::cache_bytes(),
         }))
     }
 

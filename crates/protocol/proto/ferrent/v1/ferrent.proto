@@ -295,6 +295,11 @@ message GetStatusResponse {
   // "operator" or "admin"). The status bar shows it.
   string actor = 30;
   string role = 31;
+  // Resident memory of the daemon process. Seeding keeps file cache resident,
+  // so this is the number to watch against the host's other services.
+  uint64 process_rss_bytes = 32;
+  // File-backed page cache charged to the daemon's cgroup (memory.stat `file`).
+  uint64 process_cache_bytes = 33;
 }
 
 // Request for the connection self-test.
@@ -527,6 +532,8 @@ message CreateLabelRequest {
 }
 message UpdateLabelRequest {
   Label label = 1;
+  // Current name when it changes; empty keeps the name in `label`.
+  string old_name = 2;
 }
 message LabelResponse {
   Label label = 1;

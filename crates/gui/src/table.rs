@@ -601,11 +601,35 @@ pub struct Table<'a> {
     pub label_colors: BTreeMap<String, Color>,
 }
 
-/// Canvas state: whether the horizontal scrollbar thumb is being dragged,
-/// with the grab offset inside the thumb.
+/// Canvas state: the scrollbar thumbs being dragged, with the grab offset
+/// inside the thumb.
 #[derive(Debug, Default)]
 pub struct TableState {
     hdrag: Option<f32>,
+    vdrag: Option<f32>,
+}
+
+/// The vertical scrollbar is drawn 6 px wide but grabs within 14 px, so the
+/// thumb is easy to hit without making the row text narrower.
+const VSCROLL_WIDTH: f32 = 6.0;
+const VSCROLL_HIT_WIDTH: f32 = 14.0;
+
+/// Geometry of the vertical scrollbar for one frame.
+#[derive(Debug, Clone, Copy)]
+struct VBar {
+    thumb_y: f32,
+    thumb_h: f32,
+    track_y: f32,
+    track_h: f32,
+    max: f32,
+}
+
+impl VBar {
+    /// The scroll offset that puts the thumb's top edge at `y`.
+    fn offset_for(&self, thumb_top: f32) -> f32 {
+        let span = (self.track_h - self.thumb_h).max(1.0);
+        ((thumb_top - self.track_y) / span).clamp(0.0, 1.0) * self.max
+    }
 }
 
 impl canvas::Program<TableMessage> for Table<'_> {
@@ -617,15 +641,22 @@ impl canvas::Program<TableMessage> for Table<'_> {
         bounds: iced::Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if let Some(point) = cursor.position_in(bounds)
-            && point.y < HEADER_HEIGHT
-            && (self.resizing.is_some()
-                || self
-                    .layout
-                    .resize_handle(point.x, bounds.width, self.hscroll)
-                    .is_some())
-        {
-            return mouse::Interaction::ResizingHorizontally;
+        if let Some(point) = cursor.position_in(bounds) {
+            if point.y < HEADER_HEIGHT
+                && (self.resizing.is_some()
+                    || self
+                        .layout
+                        .resize_handle(point.x, bounds.width, self.hscroll)
+                        .is_some())
+            {
+                return mouse::Interaction::ResizingHorizontally;
+            }
+            if point.x >= bounds.width - VSCROLL_HIT_WIDTH
+                && point.y >= HEADER_HEIGHT
+                && self.vbar(bounds).is_some()
+            {
+                return mouse::Interaction::Pointer;
+            }
         }
         mouse::Interaction::default()
     }
@@ -661,6 +692,18 @@ impl canvas::Program<TableMessage> for Table<'_> {
                                 return (
                                     Status::Captured,
                                     Some(TableMessage::HScroll(bar.offset_for(point.x - grab))),
+                                );
+                            }
+                        }
+                        if let Some(bar) = self.vbar(bounds) {
+                            if point.x >= bounds.width - VSCROLL_HIT_WIDTH
+                                && point.y >= HEADER_HEIGHT
+                            {
+                                let grab = (point.y - bar.thumb_y).clamp(0.0, bar.thumb_h);
+                                state.vdrag = Some(grab);
+                                return (
+                                    Status::Captured,
+                                    Some(TableMessage::Scroll(bar.offset_for(point.y - grab))),
                                 );
                             }
                         }
@@ -709,6 +752,14 @@ impl canvas::Program<TableMessage> for Table<'_> {
                         Some(TableMessage::HScroll(bar.offset_for(point.x - grab))),
                     );
                 }
+                if let (Some(grab), Some(point), Some(bar)) =
+                    (state.vdrag, cursor.position_in(bounds), self.vbar(bounds))
+                {
+                    return (
+                        Status::Captured,
+                        Some(TableMessage::Scroll(bar.offset_for(point.y - grab))),
+                    );
+                }
                 if let (Some(column), Some(point)) = (self.resizing, cursor.position_in(bounds)) {
                     return (
                         Status::Captured,
@@ -719,6 +770,7 @@ impl canvas::Program<TableMessage> for Table<'_> {
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.hdrag = None;
+                state.vdrag = None;
                 if self.resizing.is_some() {
                     return (Status::Captured, Some(TableMessage::ResizeEnd));
                 }
@@ -910,33 +962,45 @@ impl Table<'_> {
         }
     }
 
-    fn draw_scrollbar(&self, frame: &mut Frame, bounds: Rectangle) {
+    fn vbar(&self, bounds: Rectangle) -> Option<VBar> {
         if self.total == 0 {
-            return;
+            return None;
         }
-        let track_height = bounds.height - HEADER_HEIGHT;
-        if track_height <= 0.0 {
-            return;
+        let track_h = bounds.height - HEADER_HEIGHT;
+        if track_h <= 0.0 {
+            return None;
         }
-        frame.fill_rectangle(
-            Point::new(bounds.width - 9.0, HEADER_HEIGHT),
-            Size::new(6.0, track_height),
-            track(),
-        );
         let visible = VISIBLE_ROWS.min(self.total) as f32;
-        let thumb_height = (track_height * visible / self.total as f32)
+        let thumb_h = (track_h * visible / self.total as f32)
             .max(24.0)
-            .min(track_height);
+            .min(track_h);
         let max = max_scroll(self.total);
         let fraction = if max > 0.0 {
             (self.scroll / max).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let thumb_y = HEADER_HEIGHT + fraction * (track_height - thumb_height);
+        Some(VBar {
+            thumb_y: HEADER_HEIGHT + fraction * (track_h - thumb_h),
+            thumb_h,
+            track_y: HEADER_HEIGHT,
+            track_h,
+            max,
+        })
+    }
+
+    fn draw_scrollbar(&self, frame: &mut Frame, bounds: Rectangle) {
+        let Some(bar) = self.vbar(bounds) else {
+            return;
+        };
         frame.fill_rectangle(
-            Point::new(bounds.width - 9.0, thumb_y),
-            Size::new(6.0, thumb_height),
+            Point::new(bounds.width - 9.0, bar.track_y),
+            Size::new(VSCROLL_WIDTH, bar.track_h),
+            track(),
+        );
+        frame.fill_rectangle(
+            Point::new(bounds.width - 9.0, bar.thumb_y),
+            Size::new(VSCROLL_WIDTH, bar.thumb_h),
             thumb(),
         );
     }
@@ -1369,6 +1433,32 @@ mod tests {
             wheel_message(horizontal, 0.0, true),
             Some(TableMessage::HScroll(_))
         ));
+    }
+
+    #[test]
+    fn the_vertical_scrollbar_maps_thumb_positions_to_offsets() {
+        let layout = ColumnLayout::new();
+        let selected = BTreeSet::new();
+        let table = Table {
+            rows: &[],
+            page_offset: 0,
+            total: 400,
+            scroll: 0.0,
+            selected: &selected,
+            sort: SortField::Id,
+            descending: false,
+            context: None,
+            layout: &layout,
+            column_menu: None,
+            resizing: None,
+            hscroll: 0.0,
+            label_colors: BTreeMap::new(),
+        };
+        let bounds = Rectangle::new(Point::ORIGIN, Size::new(TABLE_WIDTH, TABLE_HEIGHT));
+        let bar = table.vbar(bounds).expect("scrollbar");
+        assert_eq!(bar.offset_for(bar.thumb_y), 0.0);
+        let bottom = bar.thumb_y + (bar.track_h - bar.thumb_h);
+        assert!((bar.offset_for(bottom) - bar.max).abs() < 0.01);
     }
 
     #[test]

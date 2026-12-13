@@ -1633,7 +1633,10 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     })?;
                 fields.apply(&mut label);
                 let updated = client
-                    .update_label(UpdateLabelRequest { label: Some(label) })
+                    .update_label(UpdateLabelRequest {
+                        label: Some(label),
+                        old_name: String::new(),
+                    })
                     .await?
                     .into_inner()
                     .label

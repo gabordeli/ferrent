@@ -1369,7 +1369,7 @@ impl App {
             Message::AddConfirmed => self.confirm_add_torrent(),
             Message::PickTorrent => self.pick_torrent(),
             Message::TorrentPicked(path) => self.torrent_picked(path),
-            Message::OpenRemove => self.open_remove_modal(),
+            Message::OpenRemove => self.open_remove_modal(false),
             Message::RemoveConfirmed => self.confirm_remove(),
             Message::ToggleRemoveFiles(value) => {
                 self.remove_delete_files = value;
@@ -2153,12 +2153,17 @@ impl App {
             }
             Message::SchedulerField(field, value) => {
                 match field {
-                    SchedulerField::Timezone => self.settings.scheduler.timezone = value,
                     SchedulerField::DownloadLimit => {
                         self.settings.scheduler.download_rate_limit = value;
                     }
                     SchedulerField::UploadLimit => {
                         self.settings.scheduler.upload_rate_limit = value;
+                    }
+                    SchedulerField::ActiveDownloads => {
+                        self.settings.scheduler.active_downloads = value;
+                    }
+                    SchedulerField::ActiveSeeds => {
+                        self.settings.scheduler.active_seeds = value;
                     }
                 }
                 Task::none()
@@ -2999,7 +3004,7 @@ impl App {
             MenuAction::ToggleSuperSeeding => {
                 self.toggle_flag(menu.row, Flag::SuperSeeding, !menu.super_seeding)
             }
-            MenuAction::Remove => self.open_remove_modal(),
+            MenuAction::Remove => self.open_remove_modal(false),
         }
     }
 
@@ -3541,12 +3546,15 @@ impl App {
         self.add_current_torrent()
     }
 
-    fn open_remove_modal(&mut self) -> Task<Message> {
+    fn open_remove_modal(&mut self, delete_files: bool) -> Task<Message> {
         if self.selected.is_empty() {
             self.status = "Select torrents to remove".to_owned();
             return Task::none();
         }
-        self.remove_delete_files = false;
+        // Shift+Delete is the "remove and delete the data" shortcut, so the
+        // dialog opens with the checkbox already set; a plain Delete keeps
+        // the safe default.
+        self.remove_delete_files = delete_files;
         self.open_modal(Modal::Remove);
         Task::none()
     }
@@ -4052,7 +4060,7 @@ impl App {
         }
         match key.as_ref() {
             Key::Named(Named::Space) => self.toggle_pause(),
-            Key::Named(Named::Delete) => self.open_remove_modal(),
+            Key::Named(Named::Delete) => self.open_remove_modal(modifiers.shift()),
             Key::Named(Named::Escape) => {
                 self.context = None;
                 self.clear_selection();
@@ -4661,10 +4669,17 @@ impl App {
             .settings
             .current_label()
             .map_or(0, |row| row.torrent_count);
+        // An existing label may be renamed; the daemon moves the assignments
+        // over and drops the old definition.
+        let old_name = if create {
+            String::new()
+        } else {
+            self.settings.label_selected.clone().unwrap_or_default()
+        };
         self.settings.loading = true;
         self.settings.error = None;
         Task::perform(
-            async move { connection::save_label(&client, label, create).await },
+            async move { connection::save_label(&client, label, create, &old_name).await },
             move |result| Message::LabelSaved { count, result },
         )
     }
@@ -4960,23 +4975,41 @@ impl App {
 
     fn settings_connection_view(&self) -> Element<'_, Message> {
         let form = &self.settings.form;
+        let placeholder = |field| match field {
+            ConfigField::Bind => i18n::t("127.0.0.1:50051 (default)"),
+            ConfigField::ListenPort => i18n::t("0 = engine default"),
+            _ => i18n::t("daemon default"),
+        };
         let field = |field| {
-            settings_field(
+            settings_field_sized(
                 &self.settings,
                 form,
                 field,
-                match field {
-                    ConfigField::Bind => i18n::t("127.0.0.1:50051 (default)"),
-                    ConfigField::ListenPort => i18n::t("0 = engine default"),
-                    _ => i18n::t("daemon default"),
-                },
+                placeholder(field),
+                Length::Fixed(220.0),
+            )
+        };
+        let wide = |field| {
+            settings_field_sized(
+                &self.settings,
+                form,
+                field,
+                placeholder(field),
+                Length::Fixed(320.0),
+            )
+        };
+        let narrow = |field| {
+            settings_field_sized(
+                &self.settings,
+                form,
+                field,
+                placeholder(field),
+                Length::Fixed(110.0),
             )
         };
         column![
-            field(ConfigField::DataDir),
-            field(ConfigField::DownloadDir),
-            field(ConfigField::Bind),
-            field(ConfigField::ListenPort),
+            row![wide(ConfigField::DataDir), wide(ConfigField::DownloadDir)].spacing(10),
+            row![field(ConfigField::Bind), narrow(ConfigField::ListenPort)].spacing(10),
             checkbox(
                 settings::NetworkFlag::RandomPort.label(),
                 form.network_flag(settings::NetworkFlag::RandomPort),
@@ -4997,18 +5030,43 @@ impl App {
             .spacing(12)
             .align_y(iced::Alignment::Center),
             portmap_line(self.server_status.as_ref()),
+            detail_row(
+                i18n::t("Daemon RAM"),
+                self.server_status.as_ref().map_or_else(
+                    || "—".to_owned(),
+                    |status| format_size(status.process_rss_bytes),
+                ),
+                theme::text_secondary(),
+            ),
+            detail_row(
+                i18n::t("Daemon cache"),
+                self.server_status.as_ref().map_or_else(
+                    || "—".to_owned(),
+                    |status| format_size(status.process_cache_bytes),
+                ),
+                theme::text_secondary(),
+            ),
+            text(i18n::t(
+                "Seeding keeps the torrents' file cache resident. The daemon's RAM and its cgroup's file cache are shown here and in the status bar; watch them next to the other services on the host."
+            ))
+            .size(10)
+            .color(theme::text_muted()),
             text(i18n::t("Network"))
                 .size(12)
                 .font(theme::semibold())
                 .color(theme::text()),
-            field(ConfigField::ProxyType),
-            row![field(ConfigField::ProxyHost), field(ConfigField::ProxyPort),].spacing(10),
+            row![
+                field(ConfigField::ProxyType),
+                wide(ConfigField::ProxyHost),
+                narrow(ConfigField::ProxyPort),
+            ]
+            .spacing(10),
             row![
                 field(ConfigField::ProxyUsername),
                 field(ConfigField::ProxyPassword),
             ]
             .spacing(10),
-            field(ConfigField::Encryption),
+            row![field(ConfigField::Encryption)].spacing(10),
             checkbox(
                 settings::NetworkFlag::ProxyPeerConnections.label(),
                 form.network_flag(settings::NetworkFlag::ProxyPeerConnections),
@@ -5090,16 +5148,22 @@ impl App {
 
     fn settings_session_view(&self) -> Element<'_, Message> {
         let form = &self.settings.form;
-        let field = |field| settings_field(&self.settings, form, field, "0 = unlimited");
+        let field = |field| {
+            settings_field_sized(
+                &self.settings,
+                form,
+                field,
+                "0 = unlimited",
+                Length::Fixed(210.0),
+            )
+        };
         column![
-            field(ConfigField::DownloadRateLimit),
-            field(ConfigField::UploadRateLimit),
             row![
-                field(ConfigField::ActiveDownloads),
-                field(ConfigField::ActiveSeeds),
-                field(ConfigField::ActiveLimit),
+                field(ConfigField::DownloadRateLimit),
+                field(ConfigField::UploadRateLimit),
             ]
             .spacing(10),
+            row![field(ConfigField::ActiveLimit)].spacing(10),
             checkbox(
                 i18n::t("Treat newly added torrents as complete (seed mode)"),
                 form.seed_mode
@@ -5629,38 +5693,44 @@ impl App {
                 .into(),
             );
         }
+        // One header cell per grid column, so "06" sits exactly above the
+        // sixth cell instead of drifting with spacer widths.
+        let header_cells: Vec<Element<Message>> = (0..24)
+            .map(|hour| {
+                let label = match hour {
+                    0 => "00",
+                    6 => "06",
+                    12 => "12",
+                    18 => "18",
+                    23 => "23",
+                    _ => "",
+                };
+                container(text(label).size(9).color(theme::text_muted()))
+                    .width(Length::Fixed(15.0))
+                    .center_x(Length::Fixed(15.0))
+                    .into()
+            })
+            .collect();
         let header = row![
-            text("").width(Length::Fixed(36.0)),
-            text("00").size(9).color(theme::text_muted()),
-            horizontal_space(),
-            text("06").size(9).color(theme::text_muted()),
-            horizontal_space(),
-            text("12").size(9).color(theme::text_muted()),
-            horizontal_space(),
-            text("18").size(9).color(theme::text_muted()),
-            horizontal_space(),
-            text("23").size(9).color(theme::text_muted()),
-        ];
+            text("").width(Length::Fixed(32.0)),
+            WidgetRow::with_children(header_cells).spacing(1),
+        ]
+        .spacing(4);
 
-        let field = |field: SchedulerField, placeholder: &'static str| {
+        let field = |field: SchedulerField, label: &'static str| {
             let value = match field {
-                SchedulerField::Timezone => form.timezone.clone(),
                 SchedulerField::DownloadLimit => form.download_rate_limit.clone(),
                 SchedulerField::UploadLimit => form.upload_rate_limit.clone(),
+                SchedulerField::ActiveDownloads => form.active_downloads.clone(),
+                SchedulerField::ActiveSeeds => form.active_seeds.clone(),
             };
             column![
-                text(match field {
-                    SchedulerField::Timezone => "Timezone",
-                    SchedulerField::DownloadLimit => "Yellow download limit (B/s)",
-                    SchedulerField::UploadLimit => "Yellow upload limit (B/s)",
-                })
-                .size(11)
-                .color(theme::text_muted()),
-                text_input(placeholder, &value)
+                text(label).size(11).color(theme::text_muted()),
+                text_input("0", &value)
                     .style(muted_input_style)
                     .padding([4, 8])
                     .size(12)
-                    .width(Length::Fill)
+                    .width(Length::Fixed(150.0))
                     .on_input(move |text| Message::SchedulerField(field, text)),
             ]
             .spacing(3)
@@ -5679,9 +5749,13 @@ impl App {
             ]
             .spacing(16),
             row![
-                field(SchedulerField::Timezone, "Europe/Budapest"),
-                field(SchedulerField::DownloadLimit, "0"),
-                field(SchedulerField::UploadLimit, "0"),
+                field(
+                    SchedulerField::DownloadLimit,
+                    "Yellow download limit (B/s)"
+                ),
+                field(SchedulerField::UploadLimit, "Yellow upload limit (B/s)"),
+                field(SchedulerField::ActiveDownloads, "Max active downloads"),
+                field(SchedulerField::ActiveSeeds, "Max seeding torrents"),
             ]
             .spacing(8),
             text(i18n::t(
@@ -6912,13 +6986,13 @@ impl App {
                             if selected {
                                 theme::primary()
                             } else {
-                                theme::surface()
+                                accent_soft()
                             }
                             .into(),
                         ),
                         text_color: if selected { theme::bg() } else { theme::text() },
                         border: iced::Border {
-                            color: theme::border(),
+                            color: theme::primary(),
                             width: 1.0,
                             radius: 6.0.into(),
                         },
@@ -7100,6 +7174,11 @@ impl App {
                 .color(theme::text_muted()),
             );
         }
+        let label_names: Vec<String> = settings
+            .labels
+            .iter()
+            .map(|row| row.label.name.clone())
+            .collect();
         for (index, zone) in storage.zones.iter().enumerate() {
             let selected = settings.zone_selected == Some(index);
             let path = text_input("/mnt/usbhdd2/Filmek", &zone.path)
@@ -7115,13 +7194,19 @@ impl App {
                     .width(Length::FillPortion(3))
                     .into()
             } else {
-                text_input("Filmek", &zone.label)
-                    .style(muted_input_style)
-                    .padding([4, 8])
-                    .size(12)
-                    .on_input(move |value| Message::ZoneLabel(index, value))
-                    .width(Length::FillPortion(3))
-                    .into()
+                let mut options = label_names.clone();
+                if !zone.label.is_empty() && !options.contains(&zone.label) {
+                    options.push(zone.label.clone());
+                }
+                pick_list(
+                    options,
+                    (!zone.label.is_empty()).then(|| zone.label.clone()),
+                    move |value| Message::ZoneLabel(index, value),
+                )
+                .text_size(12)
+                .padding([4, 8])
+                .width(Length::FillPortion(3))
+                .into()
             };
             zones = zones.push(
                 row![
@@ -7653,33 +7738,7 @@ impl App {
     fn label_editor_view(&self) -> Element<'_, Message> {
         let settings = &self.settings;
         let form = &settings.label_form;
-        let name: Element<Message> = if settings.label_new {
-            label_field_view(form, LabelField::Name, "movies", false)
-        } else {
-            column![
-                row![
-                    text(LabelField::Name.label())
-                        .size(11)
-                        .color(theme::text_muted()),
-                    text(i18n::t("fixed")).size(10).color(theme::text_muted()),
-                ]
-                .spacing(6),
-                container(text(form.name.clone()).size(13))
-                    .padding([6, 8])
-                    .width(Length::Fill)
-                    .style(|_theme: &iced::Theme| container::Style {
-                        background: Some(theme::bg_secondary().into()),
-                        border: iced::Border {
-                            color: theme::border(),
-                            width: 1.0,
-                            radius: 4.0.into(),
-                        },
-                        ..container::Style::default()
-                    }),
-            ]
-            .spacing(3)
-            .into()
-        };
+        let name: Element<Message> = label_field_view(form, LabelField::Name, "movies", false);
         // Preset colours: the theme's accent family plus a few neutrals.
         let palette = [
             "#e5484d", "#f76b15", "#ffb224", "#46a758", "#12a594", "#0090ff", "#8e4ec6", "#6e7681",
@@ -8035,8 +8094,11 @@ impl App {
             ))
             .size(11)
             .color(theme::text_muted()),
-            checkbox("Include downloaded files", self.remove_delete_files)
-                .on_toggle(Message::ToggleRemoveFiles),
+            checkbox(
+                i18n::t("Include downloaded files"),
+                self.remove_delete_files,
+            )
+            .on_toggle(Message::ToggleRemoveFiles),
             row![
                 horizontal_space(),
                 action_button(i18n::t("Cancel"), Message::CloseModal, true),
@@ -9565,6 +9627,36 @@ impl App {
             self.server_status.as_ref(),
             self.page.total,
         );
+        let memory: Element<Message> = match self
+            .server_status
+            .as_ref()
+            .filter(|_| self.client.is_some())
+        {
+            Some(status) => {
+                let mut parts = Vec::new();
+                if status.process_rss_bytes > 0 {
+                    parts.push(i18n::t_fmt(
+                        "RAM {}",
+                        &[&format_size(status.process_rss_bytes)],
+                    ));
+                }
+                if status.process_cache_bytes > 0 {
+                    parts.push(i18n::t_fmt(
+                        "cache {}",
+                        &[&format_size(status.process_cache_bytes)],
+                    ));
+                }
+                if parts.is_empty() {
+                    iced::widget::Space::with_width(0).into()
+                } else {
+                    text(parts.join(" · "))
+                        .size(11)
+                        .color(theme::text_muted())
+                        .into()
+                }
+            }
+            None => iced::widget::Space::with_width(0).into(),
+        };
         container(
             row![
                 status_dot(
@@ -9579,6 +9671,7 @@ impl App {
                 mouse_area(text(server).size(11).color(theme::text_secondary()))
                     .on_press(Message::OpenActiveServer)
                     .interaction(mouse::Interaction::Pointer),
+                memory,
                 text(self.actor_line()).size(11).color(theme::text_muted()),
                 text(
                     self.notice
@@ -10054,26 +10147,18 @@ fn toggle_button(
         .style(move |_theme: &iced::Theme, _status| button::Style {
             background: Some(
                 if selected {
-                    theme::surface()
+                    theme::primary()
                 } else {
-                    theme::bg_secondary()
+                    accent_soft()
                 }
                 .into(),
             ),
             text_color: if selected {
-                theme::bright()
+                theme::bg()
             } else {
                 theme::text_secondary()
             },
-            border: iced::Border {
-                color: if selected {
-                    theme::primary()
-                } else {
-                    theme::border()
-                },
-                width: if selected { 1.0 } else { 0.0 },
-                radius: 4.0.into(),
-            },
+            border: accent_border(4.0),
             ..button::Style::default()
         })
         .into()
@@ -10110,26 +10195,18 @@ fn notification_row(
     .style(move |_theme: &iced::Theme, _status| button::Style {
         background: Some(
             if selected {
-                theme::surface()
+                theme::primary()
             } else {
-                theme::bg_secondary()
+                accent_soft()
             }
             .into(),
         ),
         text_color: if selected {
-            theme::text()
+            theme::bg()
         } else {
             theme::text_secondary()
         },
-        border: iced::Border {
-            color: if selected {
-                theme::primary()
-            } else {
-                theme::bg_secondary()
-            },
-            width: 0.0,
-            radius: 4.0.into(),
-        },
+        border: accent_border(4.0),
         ..button::Style::default()
     })
     .into()
@@ -10169,7 +10246,7 @@ fn settings_tab(tab: Tab, active: bool) -> Element<'static, Message> {
                 .into(),
             ),
             text_color: if active {
-                theme::bright()
+                theme::text()
             } else {
                 theme::text_secondary()
             },
@@ -10187,11 +10264,12 @@ fn settings_tab(tab: Tab, active: bool) -> Element<'static, Message> {
         .into()
 }
 
-fn settings_field<'a>(
+fn settings_field_sized<'a>(
     settings: &'a Settings,
     form: &'a settings::ConfigForm,
     field: ConfigField,
     placeholder: &'static str,
+    width: Length,
 ) -> Element<'a, Message> {
     let locked = settings.locked(field);
     let hint: Element<Message> = if locked {
@@ -10213,10 +10291,10 @@ fn settings_field<'a>(
             .padding([4, 8])
             .size(12)
             .on_input(move |value| Message::SettingsField(field, value))
-            .width(Length::Fill),
+            .width(width),
     ]
     .spacing(3)
-    .width(Length::Fill)
+    .width(width)
     .into()
 }
 
@@ -10253,9 +10331,10 @@ fn scheduler_cell(day: usize, hour: usize, level: SchedulerLevel) -> Element<'st
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SchedulerField {
-    Timezone,
     DownloadLimit,
     UploadLimit,
+    ActiveDownloads,
+    ActiveSeeds,
 }
 
 /// Splits a fingerprint into two lines so the last group is never wrapped
@@ -10335,26 +10414,18 @@ fn label_choice(name: String, selected: bool, message: Message) -> Element<'stat
     .style(move |_theme: &iced::Theme, _status| button::Style {
         background: Some(
             if selected {
-                theme::surface()
+                theme::primary()
             } else {
-                theme::bg_secondary()
+                accent_soft()
             }
             .into(),
         ),
         text_color: if selected {
-            theme::text()
+            theme::bg()
         } else {
             theme::text_secondary()
         },
-        border: iced::Border {
-            color: if selected {
-                theme::primary()
-            } else {
-                theme::bg_secondary()
-            },
-            width: 0.0,
-            radius: 4.0.into(),
-        },
+        border: accent_border(4.0),
         ..button::Style::default()
     })
     .into()
@@ -10987,6 +11058,20 @@ fn icon_action<'a>(glyph_char: char, message: Message, enabled: bool) -> Element
         ..button::Style::default()
     })
     .into()
+}
+
+/// A secondary control's fill: the surface with enough accent mixed in that a
+/// palette change is visible without competing with the primary action.
+fn accent_soft() -> Color {
+    theme::mix(theme::surface(), theme::primary(), 0.20)
+}
+
+fn accent_border(radius: f32) -> iced::Border {
+    iced::Border {
+        color: theme::primary(),
+        width: 1.0,
+        radius: radius.into(),
+    }
 }
 
 fn action_button<'a>(label: &'a str, message: Message, enabled: bool) -> Element<'a, Message> {

@@ -83,6 +83,7 @@ async fn label_crud_over_rpc() {
             ..Label::default()
         },
         true,
+        "",
     )
     .await
     .expect("create label");
@@ -101,12 +102,30 @@ async fn label_crud_over_rpc() {
             ..Label::default()
         },
         false,
+        "movies",
     )
     .await
     .expect("update label");
     assert_eq!(updated.color, "#445566");
     let labels = connection::labels(&client).await.expect("list labels");
     assert_eq!(labels.len(), 1, "update must not create a second label");
+
+    let renamed = connection::save_label(
+        &client,
+        Label {
+            name: "films".to_owned(),
+            color: "#445566".to_owned(),
+            ..Label::default()
+        },
+        false,
+        "movies",
+    )
+    .await
+    .expect("rename label");
+    assert_eq!(renamed.name, "films");
+    let labels = connection::labels(&client).await.expect("list labels");
+    assert_eq!(labels.len(), 1, "rename must replace the old label");
+    assert_eq!(labels[0].label.as_ref().expect("label").name, "films");
 
     let invalid = connection::save_label(
         &client,
@@ -115,11 +134,12 @@ async fn label_crud_over_rpc() {
             ..Label::default()
         },
         true,
+        "",
     )
     .await;
     assert!(invalid.is_err(), "invalid names must be rejected");
 
-    let cleared = connection::delete_label(&client, "movies")
+    let cleared = connection::delete_label(&client, "films")
         .await
         .expect("delete label");
     assert_eq!(cleared, 0);
@@ -145,6 +165,7 @@ async fn auto_add_status_and_manual_scan() {
             ..Label::default()
         },
         true,
+        "",
     )
     .await
     .expect("create label");
