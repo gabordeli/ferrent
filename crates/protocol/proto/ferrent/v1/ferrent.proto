@@ -678,6 +678,8 @@ enum SortField {
   SORT_FIELD_QUEUE = 6;
   // Sort by label name.
   SORT_FIELD_LABEL = 7;
+  // Sort by torrent id without the downloading-first group prefix.
+  SORT_FIELD_ID_PURE = 8;
 }
 
 // Request for a filtered, sorted, paginated list.

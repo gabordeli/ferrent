@@ -22,6 +22,7 @@ pub(crate) mod ffi {
         super_seeding: bool,
         first_piece: bool,
         last_piece: bool,
+        checking: bool,
     }
 
     struct FfiAddResult {

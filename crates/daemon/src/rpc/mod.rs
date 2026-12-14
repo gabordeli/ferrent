@@ -261,17 +261,30 @@ impl AppState {
             let mut control = self.control.lock().expect("pause control mutex poisoned");
             control.set_many(ids, reason, active)
         };
-        if changed.is_empty() {
+        // A resume must also repair a divergence where the engine is paused but
+        // the pause authority is already clear (for example after the startup
+        // sweep or an engine-side queue pause). Only the effectively paused
+        // torrents are left alone, so another reason still wins.
+        let targets = if active {
+            changed.clone()
+        } else {
+            let control = self.control.lock().expect("pause control mutex poisoned");
+            ids.iter()
+                .copied()
+                .filter(|id| !control.is_paused(*id))
+                .collect::<Vec<_>>()
+        };
+        if targets.is_empty() {
             return Ok(0);
         }
         let engine = Arc::clone(&self.engine);
-        let mirror_ids = changed.clone();
+        let mirror_ids = targets.clone();
         let count = tokio::task::spawn_blocking(move || {
             let mut engine = engine.lock().expect("engine mutex poisoned");
             if active {
-                engine.pause_many(&changed)
+                engine.pause_many(&targets)
             } else {
-                engine.resume_many(&changed)
+                engine.resume_many(&targets)
             }
         })
         .await
@@ -2414,6 +2427,27 @@ impl Ferrent for FerrentService {
             Ok(())
         })
         .await?;
+        // The engine now runs the session defaults. When the scheduler is
+        // active, apply the current slot again at once; otherwise a rate limit
+        // set in the config would stay off until the next hour boundary.
+        if resolved.scheduler.enabled {
+            {
+                let mut scheduler = self
+                    .state
+                    .scheduler
+                    .lock()
+                    .expect("scheduler mutex poisoned");
+                scheduler.level = None;
+                scheduler.applied_revision = None;
+            }
+            if let Err(error) = self.state.scheduler_tick(chrono::Utc::now()).await {
+                self.state
+                    .scheduler
+                    .lock()
+                    .expect("scheduler mutex poisoned")
+                    .last_error = Some(error);
+            }
+        }
         let _ = self.state.config_watch.send(revision);
         self.state
             .audit(&actor, "config", format!("revision {revision}"));
@@ -3125,6 +3159,7 @@ fn sort_from_proto(value: i32) -> TorrentSort {
         SortField::UploadRate => TorrentSort::UploadRate,
         SortField::Queue => TorrentSort::Queue,
         SortField::Label => TorrentSort::Label,
+        SortField::IdPure => TorrentSort::IdPure,
         SortField::Id | SortField::Unspecified => TorrentSort::Id,
     }
 }
@@ -3626,6 +3661,53 @@ mod tests {
         assert_eq!(
             state
                 .set_pause_reason(&[id], PauseReason::Scheduler, false)
+                .await
+                .expect("resume"),
+            1
+        );
+        assert_ne!(
+            state
+                .engine
+                .lock()
+                .expect("engine")
+                .status(id)
+                .expect("status")
+                .state,
+            EngineState::Paused
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_repairs_an_engine_pause_without_a_reason() {
+        let mut engine = MockEngine::new();
+        let id = engine
+            .add_torrent(AddTorrent {
+                name: "diverged".to_owned(),
+                total_bytes: 1,
+                source: TorrentSource::Magnet("magnet:?xt=urn:btih:diverged".to_owned()),
+                save_path: PathBuf::from("/tmp"),
+                resume_data: None,
+            })
+            .expect("add");
+        // The startup sweep and the libtorrent queue pause the engine without
+        // touching the pause authority; a user resume must still start it.
+        engine.pause(id).expect("engine pause");
+        let (watch, _) = broadcast::channel(8);
+        let state = AppState::new(
+            Box::new(engine),
+            Arc::new(StateMirror::new()),
+            watch,
+            Box::new(MemoryStore::new()),
+            ConfigStore::default(),
+            TorrentControl::default(),
+            LabelState::default(),
+            "token",
+            PathBuf::from("."),
+        );
+
+        assert_eq!(
+            state
+                .set_pause_reason(&[id], PauseReason::User, false)
                 .await
                 .expect("resume"),
             1

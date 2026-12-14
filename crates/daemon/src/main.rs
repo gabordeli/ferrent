@@ -242,6 +242,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     if let Err(error) = state.refresh_mirror(restored_ids).await {
         eprintln!("failed to refresh the restored state: {error}");
     }
+    // Complete torrents are already notified; a restore can emit a fresh
+    // Finished event, and without this marker the first restart after an
+    // upgrade would send one duplicate per old torrent.
+    if let Err(error) = state.seed_finished_notifications().await {
+        eprintln!("failed to seed finished notifications: {error}");
+    }
 
     // libtorrent processes the adds asynchronously, so a complete torrent can
     // still pop up as seeding long after the one-shot sweep above: keep
@@ -256,8 +262,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ids = sweep_ids.clone();
                 let running = tokio::task::spawn_blocking(move || {
                     let mut engine = state.engine.lock().expect("engine mutex poisoned");
+                    // A user resume during the sweep window must win: only the
+                    // torrents still paused by the user get re-paused.
+                    let user_paused: std::collections::BTreeSet<u64> = state
+                        .control
+                        .lock()
+                        .expect("pause control mutex poisoned")
+                        .user_paused()
+                        .collect();
                     let mut running = 0usize;
                     for id in ids {
+                        if !user_paused.contains(&id) {
+                            continue;
+                        }
                         let paused = matches!(
                             engine.status(id),
                             Ok(status) if status.state == ferrent_engine::TorrentState::Paused

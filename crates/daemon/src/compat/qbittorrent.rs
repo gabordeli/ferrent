@@ -590,6 +590,7 @@ mod tests {
             super_seeding: false,
             first_piece: false,
             last_piece: false,
+            checking: false,
         }
     }
 

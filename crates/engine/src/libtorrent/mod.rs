@@ -1031,6 +1031,7 @@ fn convert_status(status: FfiStatus) -> TorrentStatus {
         super_seeding: status.super_seeding,
         first_piece: status.first_piece,
         last_piece: status.last_piece,
+        checking: status.checking,
     }
 }
 
@@ -1042,6 +1043,7 @@ fn convert_event(event: FfiEvent) -> Option<EngineEvent> {
         }),
         2 => Some(EngineEvent::Progress {
             id: event.id,
+            state: state_from_code(event.state, String::new()),
             progress: event.progress,
             download_rate: event.download_rate,
             upload_rate: event.upload_rate,

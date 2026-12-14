@@ -68,6 +68,11 @@ pub struct TorrentStatus {
     pub first_piece: bool,
     /// The last piece is boosted (media tails, end-of-archive metadata).
     pub last_piece: bool,
+    /// The engine is hashing existing data, even when the torrent is paused.
+    ///
+    /// A user pause does not abort a running check; `state` then stays
+    /// `Paused`, so the fastresume saver needs this separate flag.
+    pub checking: bool,
 }
 
 /// Direction of a queue move.
@@ -218,6 +223,10 @@ pub enum EngineEvent {
     },
     Progress {
         id: TorrentId,
+        /// The engine's current state. A paused flag change (for example the
+        /// libtorrent queue pausing a seed) is only visible here, not in a
+        /// state-change alert.
+        state: TorrentState,
         progress: f32,
         download_rate: u64,
         upload_rate: u64,

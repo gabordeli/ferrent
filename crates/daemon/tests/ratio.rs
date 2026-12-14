@@ -34,6 +34,7 @@ fn status(id: u64, state: TorrentState, uploaded: u64, downloaded: u64) -> Torre
         super_seeding: false,
         first_piece: false,
         last_piece: false,
+        checking: false,
     }
 }
 

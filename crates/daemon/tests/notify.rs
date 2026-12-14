@@ -203,6 +203,10 @@ fn quiet_hours_hold_telegram_deliveries() {
     for seq in 1..=10 {
         let mut event = event.clone();
         event.seq = seq;
+        // The finished key dedups per torrent, so ten separate events need
+        // ten distinct torrents for the digest to hold all of them.
+        event.torrent_id = seq;
+        event.infohash = format!("{seq:040x}");
         notify::enqueue_at(
             &mut store,
             &event,

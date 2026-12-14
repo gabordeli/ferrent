@@ -25,6 +25,8 @@
 #include <libtorrent/write_resume_data.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -170,6 +172,17 @@ struct Session::Impl {
         pack.set_int(lt::settings_pack::active_seeds, active_or_default(active_seeds));
         pack.set_int(lt::settings_pack::active_downloads, active_or_default(active_downloads));
         pack.set_int(lt::settings_pack::active_checking, 20000);
+        // libtorrent ignores idle torrents in the active limits by default, so
+        // an explicit "max seeding torrents" would leave every slow seed
+        // active. Count them all: the configured cap must be a hard cap.
+        pack.set_bool(lt::settings_pack::dont_count_slow_torrents, false);
+        std::fprintf(stderr,
+                     "lt settings: active_downloads=%d active_seeds=%d active_limit=%d "
+                     "slow_count=%d\n",
+                     pack.get_int(lt::settings_pack::active_downloads),
+                     pack.get_int(lt::settings_pack::active_seeds),
+                     pack.get_int(lt::settings_pack::active_limit),
+                     pack.get_bool(lt::settings_pack::dont_count_slow_torrents));
         // An empty value keeps libtorrent's default, so the packaged daemon
         // behaves as before unless the operator binds an interface.
         if (!listen_interfaces.empty()) {
@@ -234,6 +247,10 @@ struct Session::Impl {
             out.last_piece =
                 handle.piece_priority(lt::piece_index_t(info->num_pieces() - 1)) == boost;
         }
+        // A paused torrent can still be hashing; map_status() hides that behind
+        // kPaused, so the fastresume saver needs the raw state.
+        out.checking = status.state == lt::torrent_status::checking_files ||
+                       status.state == lt::torrent_status::checking_resume_data;
         return out;
     }
 };
@@ -340,6 +357,10 @@ FfiAddResult Session::add_impl(std::optional<uint64_t> requested_id,
         params.flags |= lt::torrent_flags::paused;
         params.flags &= ~lt::torrent_flags::auto_managed;
     } else {
+        // The fastresume blob can carry the paused flag from the last
+        // shutdown; an unpaused restore has to clear it, otherwise the
+        // torrent comes back paused with no pause reason.
+        params.flags &= ~lt::torrent_flags::paused;
         // Auto-managed torrents are the only ones libtorrent keeps a queue
         // position for, which is what the client's up/down buttons move.
         params.flags |= lt::torrent_flags::auto_managed;
@@ -1082,6 +1103,38 @@ rust::Vec<FfiEvent> Session::poll_events() {
 }
 
 void Session::request_updates() {
+    static auto last_report = std::chrono::steady_clock::now();
+    static int last_seeding = -1;
+    static int last_paused = -1;
+    static int last_auto_seeds = -1;
+    auto const now = std::chrono::steady_clock::now();
+    if (now - last_report >= std::chrono::seconds(10)) {
+        last_report = now;
+        int seeding = 0;
+        int paused = 0;
+        int auto_seeds = 0;
+        for (auto const &entry : impl_->handles) {
+            auto const status = entry.second.status();
+            bool const seed = status.state == lt::torrent_status::seeding ||
+                              status.state == lt::torrent_status::finished;
+            if (seed) {
+                ++seeding;
+            }
+            if (status.flags & lt::torrent_flags::paused) {
+                ++paused;
+            }
+            if (seed && (status.flags & lt::torrent_flags::auto_managed)) {
+                ++auto_seeds;
+            }
+        }
+        if (seeding != last_seeding || paused != last_paused || auto_seeds != last_auto_seeds) {
+            std::fprintf(stderr, "lt queue: seeding=%d paused=%d auto_seeds=%d\n", seeding,
+                         paused, auto_seeds);
+            last_seeding = seeding;
+            last_paused = paused;
+            last_auto_seeds = auto_seeds;
+        }
+    }
     impl_->session.post_torrent_updates(lt::torrent_handle::status_flags_t{});
 }
 
@@ -1098,6 +1151,14 @@ void Session::set_settings(uint64_t download_rate_limit, uint64_t upload_rate_li
     pack.set_int(lt::settings_pack::active_limit, active_or_default(active_limit));
     pack.set_int(lt::settings_pack::active_seeds, active_or_default(active_seeds));
     pack.set_int(lt::settings_pack::active_downloads, active_or_default(active_downloads));
+    pack.set_bool(lt::settings_pack::dont_count_slow_torrents, false);
+    std::fprintf(stderr,
+                 "lt set_settings: active_downloads=%d active_seeds=%d active_limit=%d "
+                 "slow_count=%d\n",
+                 pack.get_int(lt::settings_pack::active_downloads),
+                 pack.get_int(lt::settings_pack::active_seeds),
+                 pack.get_int(lt::settings_pack::active_limit),
+                 pack.get_bool(lt::settings_pack::dont_count_slow_torrents));
     impl_->session.apply_settings(pack);
 }
 

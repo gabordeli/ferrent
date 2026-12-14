@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::NotifySmtpConfig;
 use crate::events::{EventKind, HookEvent};
+use crate::state::TorrentQuery;
 use crate::store::{StateStore, StoreError, StoreOp};
 
 pub const DELIVERY_PREFIX: &str = "notify:delivery:";
@@ -759,6 +760,10 @@ fn dedupe_key(event_seq: u64, channel: &str) -> String {
     )
 }
 
+fn finished_key(torrent_id: u64, infohash: &str) -> String {
+    format!("notify:finished:{torrent_id}:{infohash}")
+}
+
 /// Backoff for the next attempt, in seconds.
 #[must_use]
 pub fn backoff_secs(attempt: u32) -> u64 {
@@ -786,6 +791,16 @@ pub fn enqueue_at(
 ) -> Result<usize, StoreError> {
     if !rules.allows_label(label) {
         return Ok(0);
+    }
+    // A finished torrent can emit a fresh Finished event after a restart or a
+    // recheck. The event seq dedupe would treat that as a new notification,
+    // so remember the completion itself: one finished message per torrent.
+    let finished_marker = (event.kind == EventKind::Finished)
+        .then(|| finished_key(event.torrent_id, &event.infohash));
+    if let Some(key) = &finished_marker {
+        if store.get(key)?.is_some() {
+            return Ok(0);
+        }
     }
     let error = event.error.clone().unwrap_or_default();
     let save_path = event.save_path.clone();
@@ -936,6 +951,14 @@ pub fn enqueue_at(
             };
             push_delivery(&mut operations, &delivery, dedupe)?;
             queued += 1;
+        }
+    }
+    if queued > 0 {
+        if let Some(key) = finished_marker {
+            operations.push(StoreOp::Put {
+                key,
+                value: b"1".to_vec(),
+            });
         }
     }
     if !operations.is_empty() {
@@ -1309,6 +1332,40 @@ pub fn clear_dead(store: &mut dyn StateStore) -> Result<u32, StoreError> {
 }
 
 impl crate::rpc::AppState {
+    /// Marks every already-complete torrent as notified at startup.
+    ///
+    /// A restore can emit a fresh `Finished` event for a torrent that was
+    /// complete long ago; without this seed the first restart after an upgrade
+    /// would send one duplicate per such torrent.
+    pub async fn seed_finished_notifications(&self) -> Result<u32, String> {
+        let snapshot = self.mirror_handle().query(&TorrentQuery {
+            limit: 0,
+            ..TorrentQuery::default()
+        });
+        let store = self.store_handle();
+        tokio::task::spawn_blocking(move || {
+            let mut operations = Vec::new();
+            for torrent in &snapshot {
+                if torrent.progress >= 1.0 {
+                    operations.push(StoreOp::Put {
+                        key: finished_key(torrent.id, &torrent.infohash),
+                        value: b"1".to_vec(),
+                    });
+                }
+            }
+            let count = u32::try_from(operations.len()).unwrap_or(u32::MAX);
+            if !operations.is_empty() {
+                let mut store = store.lock().expect("state store mutex poisoned");
+                store.batch(operations)?;
+                store.flush()?;
+            }
+            Ok::<u32, StoreError>(count)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+    }
+
     /// Appends an event to the hook journal and enqueues its notifications.
     pub async fn publish_event(&self, event: crate::events::NewEvent) -> Result<HookEvent, String> {
         let stored = crate::hooks::record_event(Arc::clone(&self.store), event).await?;
@@ -1533,10 +1590,10 @@ mod tests {
         HookEvent {
             seq,
             kind: EventKind::Finished,
-            torrent_id: 7,
+            torrent_id: seq,
             name: "movie.mkv".to_owned(),
             save_path: "/data".to_owned(),
-            infohash: "ab".repeat(20),
+            infohash: format!("{seq:040x}"),
             error: None,
             at_unix: 1,
         }
@@ -1722,6 +1779,41 @@ mod tests {
         let queued = deliveries(&store).expect("deliveries");
         assert_eq!(queued.len(), 3);
         assert!(queued.iter().any(|delivery| delivery.telegram.is_some()));
+    }
+
+    #[test]
+    fn finished_notifications_are_deduped_per_torrent() {
+        let mut store = MemoryStore::new();
+        let webhooks = vec![webhook("https://one.example/hook")];
+        let first = event(1);
+        assert_eq!(
+            enqueue_at(&mut store, &first, "movies", rules(&webhooks, &[]), 100)
+                .expect("first finish"),
+            1
+        );
+        // A restart or a recheck emits a new event seq for the same torrent;
+        // the completion itself is already notified.
+        let mut repeat = event(2);
+        repeat.torrent_id = first.torrent_id;
+        repeat.infohash = first.infohash.clone();
+        assert_eq!(
+            enqueue_at(&mut store, &repeat, "movies", rules(&webhooks, &[]), 100)
+                .expect("repeat finish"),
+            0
+        );
+        let other = event(3);
+        assert_eq!(
+            enqueue_at(&mut store, &other, "movies", rules(&webhooks, &[]), 100)
+                .expect("other torrent"),
+            1
+        );
+        let mut error = event(4);
+        error.kind = EventKind::Error;
+        assert_eq!(
+            enqueue_at(&mut store, &error, "movies", rules(&webhooks, &[]), 100)
+                .expect("error still notifies"),
+            1
+        );
     }
 
     #[test]

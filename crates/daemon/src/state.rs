@@ -20,12 +20,15 @@ pub const PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
 /// full recheck on the next start. Writing that blob over the previous one
 /// turns a restart into hours of disk reads, so checking torrents keep their
 /// older resume data instead.
+///
+/// `checking` is checked separately because a user-paused torrent reports
+/// `Paused` even while the engine is hashing its files.
 #[must_use]
 pub fn fastresume_targets(torrents: &[TorrentStatus]) -> (Vec<TorrentId>, usize) {
     let mut ids = Vec::with_capacity(torrents.len());
     let mut skipped = 0;
     for torrent in torrents {
-        if torrent.state == TorrentState::Checking {
+        if torrent.checking || torrent.state == TorrentState::Checking {
             skipped += 1;
         } else {
             ids.push(torrent.id);
@@ -38,6 +41,8 @@ pub fn fastresume_targets(torrents: &[TorrentStatus]) -> (Vec<TorrentId>, usize)
 pub enum TorrentSort {
     #[default]
     Id,
+    /// Id order without the downloading-first group prefix.
+    IdPure,
     Name,
     Progress,
     DownloadRate,
@@ -247,6 +252,7 @@ impl StateMirror {
                 }
                 EngineEvent::Progress {
                     id,
+                    state,
                     progress,
                     download_rate,
                     upload_rate,
@@ -257,6 +263,7 @@ impl StateMirror {
                 } => {
                     let changed = if let Some(status) = data.torrents.get_mut(&id) {
                         let status = Arc::make_mut(status);
+                        status.state = state;
                         status.progress = progress.clamp(0.0, 1.0);
                         status.download_rate = download_rate;
                         status.upload_rate = upload_rate;
@@ -412,7 +419,7 @@ impl StateMirror {
 
         items.sort_unstable_by(|left, right| {
             let ordering = match query.sort {
-                TorrentSort::Id => left.id.cmp(&right.id),
+                TorrentSort::Id | TorrentSort::IdPure => left.id.cmp(&right.id),
                 TorrentSort::Name => left.name.cmp(&right.name),
                 TorrentSort::Progress => left.progress.total_cmp(&right.progress),
                 TorrentSort::DownloadRate => left.download_rate.cmp(&right.download_rate),
@@ -429,10 +436,12 @@ impl StateMirror {
             } else {
                 ordering
             };
-            downloading_first(left)
-                .cmp(&downloading_first(right))
-                .then(ordering)
-                .then_with(|| left.id.cmp(&right.id))
+            let group = if query.sort == TorrentSort::IdPure {
+                std::cmp::Ordering::Equal
+            } else {
+                downloading_first(left).cmp(&downloading_first(right))
+            };
+            group.then(ordering).then_with(|| left.id.cmp(&right.id))
         });
 
         let total = items.len();
@@ -513,6 +522,7 @@ mod tests {
             super_seeding: false,
             first_piece: false,
             last_piece: false,
+            checking: false,
         }
     }
 
@@ -522,6 +532,17 @@ mod tests {
         checking.state = TorrentState::Checking;
         let ready = status(2, "ready");
         let (ids, skipped) = fastresume_targets(&[checking, ready]);
+        assert_eq!(ids, vec![2]);
+        assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn paused_checking_torrents_keep_their_previous_fastresume() {
+        let mut paused = status(1, "paused-checking");
+        paused.state = TorrentState::Paused;
+        paused.checking = true;
+        let ready = status(2, "ready");
+        let (ids, skipped) = fastresume_targets(&[paused, ready]);
         assert_eq!(ids, vec![2]);
         assert_eq!(skipped, 1);
     }
@@ -595,6 +616,7 @@ mod tests {
 
         mirror.apply(EngineEvent::Progress {
             id: 2,
+            state: TorrentState::Downloading,
             progress: 0.9,
             download_rate: 100,
             upload_rate: 10,
@@ -686,6 +708,9 @@ mod tests {
 
         // Torrent 2 is the only one downloading; it leads every ordering.
         assert_eq!(ids(TorrentSort::Id, false), vec![2, 1, 3]);
+        // The pure id sort is the option without that group prefix.
+        assert_eq!(ids(TorrentSort::IdPure, false), vec![1, 2, 3]);
+        assert_eq!(ids(TorrentSort::IdPure, true), vec![3, 2, 1]);
         // `descending` flips the non-downloading group only.
         assert_eq!(ids(TorrentSort::Id, true), vec![2, 3, 1]);
         assert_eq!(ids(TorrentSort::Name, true), vec![2, 3, 1]);
@@ -709,6 +734,7 @@ mod tests {
 
         mirror.apply(EngineEvent::Progress {
             id: 2,
+            state: TorrentState::Downloading,
             progress: 0.7,
             download_rate: 1,
             upload_rate: 1,
@@ -726,12 +752,38 @@ mod tests {
     }
 
     #[test]
+    fn progress_updates_the_state_too() {
+        let mirror = StateMirror::new();
+        mirror.seed(vec![status(1, "one")]);
+
+        // The libtorrent queue pauses a seed without a state-change alert.
+        mirror.apply(EngineEvent::Progress {
+            id: 1,
+            state: TorrentState::Paused,
+            progress: 1.0,
+            download_rate: 0,
+            upload_rate: 0,
+            queue_position: 0,
+            seeds: 0,
+            peers: 0,
+            total_bytes: 1024,
+        });
+        mirror.publish();
+
+        assert_eq!(
+            mirror.get(1).expect("torrent 1").state,
+            TorrentState::Paused
+        );
+    }
+
+    #[test]
     fn repeated_updates_do_not_grow_the_map() {
         let mirror = StateMirror::new();
         mirror.seed(vec![status(7, "one")]);
         for step in 0..100_000 {
             mirror.apply(EngineEvent::Progress {
                 id: 7,
+                state: TorrentState::Downloading,
                 progress: 0.5,
                 download_rate: step,
                 upload_rate: 0,

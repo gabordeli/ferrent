@@ -91,8 +91,13 @@ impl MockEngine {
         if finished {
             self.emit(EngineEvent::Finished { id });
         }
+        let state = self
+            .torrents
+            .get(&id)
+            .map_or(TorrentState::Queued, |status| status.state.clone());
         self.emit(EngineEvent::Progress {
             id,
+            state,
             progress,
             download_rate,
             upload_rate,
@@ -133,6 +138,7 @@ fn status_from_spec(id: TorrentId, spec: AddTorrent, infohash: String) -> Torren
         super_seeding: false,
         first_piece: false,
         last_piece: false,
+        checking: false,
     }
 }
 

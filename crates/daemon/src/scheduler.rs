@@ -186,6 +186,8 @@ pub struct SchedulerState {
     pub level: Option<Level>,
     pub next_unix: i64,
     pub applied_unix: i64,
+    /// Config revision whose limits the engine currently runs.
+    pub applied_revision: Option<u64>,
     pub last_error: Option<String>,
 }
 
@@ -204,6 +206,7 @@ impl crate::rpc::AppState {
                 let mut state = self.scheduler.lock().expect("scheduler mutex poisoned");
                 state.level = None;
                 state.next_unix = 0;
+                state.applied_revision = None;
             }
             if was_active {
                 self.apply_scheduler_level(Level::Green, &config).await?;
@@ -217,24 +220,23 @@ impl crate::rpc::AppState {
             })?;
         let grid = Grid::parse(&config.scheduler.week)?;
         let boundary = evaluate(&grid, timezone, now);
+        let revision = self.config.revision();
         {
             let mut state = self.scheduler.lock().expect("scheduler mutex poisoned");
             state.next_unix = boundary.next_unix;
         }
-        if self
-            .scheduler
-            .lock()
-            .expect("scheduler mutex poisoned")
-            .level
-            == Some(boundary.level)
         {
-            return Ok(None);
+            let state = self.scheduler.lock().expect("scheduler mutex poisoned");
+            if state.level == Some(boundary.level) && state.applied_revision == Some(revision) {
+                return Ok(None);
+            }
         }
         match self.apply_scheduler_level(boundary.level, &config).await {
             Ok(()) => {
                 let mut state = self.scheduler.lock().expect("scheduler mutex poisoned");
                 state.level = Some(boundary.level);
                 state.applied_unix = now.timestamp();
+                state.applied_revision = Some(revision);
                 Ok(Some(boundary.level))
             }
             Err(error) => Err(error),

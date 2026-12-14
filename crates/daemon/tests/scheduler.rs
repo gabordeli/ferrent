@@ -35,6 +35,7 @@ fn status(id: u64, state: TorrentState) -> TorrentStatus {
         super_seeding: false,
         first_piece: false,
         last_piece: false,
+        checking: false,
     }
 }
 
@@ -205,6 +206,57 @@ async fn yellow_applies_the_scheduler_limits() {
     fixture.apply(Level::Green).await;
     let settings = fixture.state.engine.lock().expect("engine").settings();
     assert_eq!(settings.download_rate_limit, 0, "session default restored");
+}
+
+#[tokio::test]
+async fn a_config_save_reapplies_the_same_slots_limits() {
+    use chrono::{Datelike, TimeZone, Timelike, Utc};
+
+    let now = Utc.with_ymd_and_hms(2026, 11, 18, 12, 30, 0).unwrap();
+    let mut week = Grid::default();
+    let day = usize::try_from(now.weekday().num_days_from_monday()).expect("weekday");
+    let hour = usize::try_from(now.hour()).expect("hour");
+    week.set(day, hour, Level::Yellow);
+    let fixture = Fixture::new(
+        "reapply",
+        vec![status(0, TorrentState::Seeding)],
+        true,
+        &week,
+    );
+
+    assert_eq!(
+        fixture.state.scheduler_tick(now).await.expect("tick"),
+        Some(Level::Yellow)
+    );
+    let settings = fixture.state.engine.lock().expect("engine").settings();
+    assert_eq!(settings.download_rate_limit, 1024);
+
+    // SetConfig applies the session defaults right after a save. The scheduler
+    // has to restore the current slot's limits even though the slot itself did
+    // not change, otherwise the yellow limits stay off until the next boundary.
+    fixture
+        .state
+        .engine
+        .lock()
+        .expect("engine")
+        .set_settings(ferrent_engine::EngineSettings::default());
+    let week_line = week.render().join("\", \"");
+    let toml = format!(
+        "[scheduler]\nenabled = true\ntimezone = \"UTC\"\ndownload_rate_limit = 2048\nupload_rate_limit = 256\npause_seeding = true\nweek = [\"{week_line}\"]\n"
+    );
+    fixture
+        .state
+        .config
+        .apply_toml(&toml, fixture.state.config.revision())
+        .expect("updated config");
+
+    assert_eq!(
+        fixture.state.scheduler_tick(now).await.expect("tick"),
+        Some(Level::Yellow)
+    );
+    let settings = fixture.state.engine.lock().expect("engine").settings();
+    assert_eq!(settings.download_rate_limit, 2048);
+    assert_eq!(settings.upload_rate_limit, 256);
 }
 
 #[tokio::test]

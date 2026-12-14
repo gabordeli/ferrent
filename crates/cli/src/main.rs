@@ -2008,6 +2008,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     "download_rate": status.download_rate,
                     "upload_rate": status.upload_rate,
                     "import_enabled": status.import_enabled,
+                    "scheduler_enabled": status.scheduler_enabled,
+                    "scheduler_level": status.scheduler_level,
+                    "scheduler_next_unix": status.scheduler_next_unix,
                     "fingerprint": fingerprint,
                 }));
             } else {
@@ -2038,6 +2041,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     "free space:  {}",
                     output::format_bytes(status.free_space_bytes)
                 );
+                if status.scheduler_enabled {
+                    println!("scheduler:   {} slot", status.scheduler_level);
+                }
                 println!("tls sha256:  {fingerprint}");
             }
         }

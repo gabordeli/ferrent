@@ -65,6 +65,8 @@ pub enum Column {
     /// Queue position while the torrent is still downloading; a dash once it
     /// seeds, because the number means nothing there.
     Position,
+    /// Stable torrent id; the position column is a queue row, not an id.
+    Id,
     Name,
     Label,
     Size,
@@ -82,8 +84,9 @@ pub enum Column {
 
 impl Column {
     /// Every column, in display order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Position,
+        Self::Id,
         Self::Name,
         Self::Label,
         Self::Size,
@@ -102,6 +105,7 @@ impl Column {
     pub fn title(self) -> &'static str {
         match self {
             Self::Position => "#",
+            Self::Id => crate::i18n::t("ID"),
             Self::Name => crate::i18n::t("NAME"),
             Self::Label => crate::i18n::t("LABEL"),
             Self::Size => crate::i18n::t("SIZE"),
@@ -122,6 +126,7 @@ impl Column {
     pub fn key(self) -> &'static str {
         match self {
             Self::Position => "position",
+            Self::Id => "id",
             Self::Name => "name",
             Self::Label => "label",
             Self::Size => "size",
@@ -147,6 +152,7 @@ impl Column {
     pub fn sort_field(self) -> Option<SortField> {
         match self {
             Self::Position => Some(SortField::Queue),
+            Self::Id => Some(SortField::IdPure),
             Self::Name => Some(SortField::Name),
             Self::Label => Some(SortField::Label),
             Self::Progress => Some(SortField::Progress),
@@ -159,6 +165,7 @@ impl Column {
     fn default_width(self) -> f32 {
         match self {
             Self::Position => 42.0,
+            Self::Id => 58.0,
             Self::Name => 260.0,
             Self::Label => 88.0,
             Self::Size => 74.0,
@@ -175,6 +182,7 @@ impl Column {
     const fn min_width(self) -> f32 {
         match self {
             Self::Position => 28.0,
+            Self::Id => 44.0,
             Self::Name => 120.0,
             Self::Progress => 92.0,
             Self::SavePath => 90.0,
@@ -1132,6 +1140,7 @@ fn draw_row(
                 11.0,
                 mono,
             ),
+            Column::Id => (torrent.id.to_string(), text_dim(), 11.0, mono),
             Column::Name => (
                 short_name(&torrent.name, chars_that_fit(slot.width, 12.0)),
                 text_main(),
@@ -1491,6 +1500,18 @@ mod tests {
             .find(|slot| slot.column == Column::Name)
             .expect("name slot");
         assert_eq!(layout.column_at(12.0, width, 0.0), Some(Column::Position));
+        let id = layout
+            .slots(width)
+            .into_iter()
+            .find(|slot| slot.column == Column::Id)
+            .expect("id slot");
+        assert_eq!(layout.column_at(id.x + 2.0, width, 0.0), Some(Column::Id));
+        assert_eq!(
+            layout
+                .column_at(id.x + 2.0, width, 0.0)
+                .and_then(Column::sort_field),
+            Some(SortField::IdPure)
+        );
         assert_eq!(
             layout.column_at(name.x + 2.0, width, 0.0),
             Some(Column::Name)
@@ -1546,12 +1567,21 @@ mod tests {
         let layout = ColumnLayout::new();
         let rect = column_menu_rect(origin, 1224.0);
         assert!(rect.contains(Point::new(rect.x + 8.0, rect.y + 8.0)));
-        // Rows are hit-tested in display order, so the first row is ID.
+        // Rows are hit-tested in display order: position, then id.
         assert_eq!(
             column_menu_item(origin, 1224.0, Point::new(rect.x + 12.0, rect.y + 8.0)),
             Some(Column::Position)
         );
+        assert_eq!(
+            column_menu_item(
+                origin,
+                1224.0,
+                Point::new(rect.x + 12.0, rect.y + 8.0 + COLUMN_MENU_ROW)
+            ),
+            Some(Column::Id)
+        );
         assert!(layout.is_visible(Column::Position));
+        assert!(layout.is_visible(Column::Id));
     }
 
     #[test]
