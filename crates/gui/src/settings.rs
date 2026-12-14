@@ -125,8 +125,8 @@ impl ConfigField {
             Self::Bind => crate::i18n::t("Bind address"),
             Self::ListenPort => crate::i18n::t("Incoming port (TCP+UDP)"),
             Self::TokenFile => crate::i18n::t("Token file"),
-            Self::DownloadRateLimit => crate::i18n::t("Download limit (B/s)"),
-            Self::UploadRateLimit => crate::i18n::t("Upload limit (B/s)"),
+            Self::DownloadRateLimit => crate::i18n::t("Download limit (KiB/s)"),
+            Self::UploadRateLimit => crate::i18n::t("Upload limit (KiB/s)"),
             Self::ActiveDownloads => crate::i18n::t("Active downloads"),
             Self::ActiveSeeds => crate::i18n::t("Active seeds"),
             Self::ActiveLimit => crate::i18n::t("Active torrents"),
@@ -276,6 +276,16 @@ impl ConfigForm {
                 .unwrap_or(0)
                 .to_string()
         };
+        // Rate limits are stored in bytes per second but edited in KiB/s.
+        let kib = |section: &str, key: &str| {
+            format_kib_rate(
+                doc.get(section)
+                    .and_then(|item| item.get(key))
+                    .and_then(Item::as_integer)
+                    .and_then(|value| u64::try_from(value).ok())
+                    .unwrap_or(0),
+            )
+        };
         let section_text = |section: &str, key: &str| {
             doc.get(section)
                 .and_then(|item| item.get(key))
@@ -296,8 +306,8 @@ impl ConfigForm {
             bind: text("bind"),
             listen_port: number("network", "listen_port"),
             token_file: text("token_file"),
-            download_rate_limit: number("session", "download_rate_limit"),
-            upload_rate_limit: number("session", "upload_rate_limit"),
+            download_rate_limit: kib("session", "download_rate_limit"),
+            upload_rate_limit: kib("session", "upload_rate_limit"),
             active_downloads: number("session", "active_downloads"),
             active_seeds: number("session", "active_seeds"),
             active_limit: number("session", "active_limit"),
@@ -413,7 +423,7 @@ impl ConfigForm {
             ("Download limit", &self.download_rate_limit),
             ("Upload limit", &self.upload_rate_limit),
         ] {
-            parse_number(text, name, u64::MAX)?;
+            parse_kib_rate(text, name)?;
         }
         let listen_port = parse_number(&self.listen_port, "Incoming port", u64::from(u16::MAX))?;
         if listen_port != 0 && listen_port < 1024 {
@@ -460,13 +470,13 @@ impl ConfigForm {
             &mut doc,
             "session",
             "download_rate_limit",
-            parse_number(&self.download_rate_limit, "Download limit", u64::MAX)?,
+            parse_kib_rate(&self.download_rate_limit, "Download limit")?,
         )?;
         set_number(
             &mut doc,
             "session",
             "upload_rate_limit",
-            parse_number(&self.upload_rate_limit, "Upload limit", u64::MAX)?,
+            parse_kib_rate(&self.upload_rate_limit, "Upload limit")?,
         )?;
         for (key, name, text) in [
             (
@@ -543,6 +553,43 @@ fn parse_number(text: &str, name: &str, max: u64) -> Result<u64, String> {
         return Err(format!("{name} is too large"));
     }
     Ok(number)
+}
+
+/// Formats a byte-per-second limit for the GUI, in KiB/s.
+///
+/// The config keeps bytes per second; the three decimals make the
+/// `B/s -> KiB/s -> B/s` round-trip lossless to within one byte.
+fn format_kib_rate(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0".to_owned();
+    }
+    let mut text = format!("{:.3}", bytes as f64 / 1024.0);
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+/// Parses a KiB/s field into the byte-per-second value stored in the config.
+fn parse_kib_rate(text: &str, name: &str) -> Result<u64, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(0);
+    }
+    let kib: f64 = text
+        .parse()
+        .map_err(|_| format!("{name} must be a number in KiB/s"))?;
+    if !kib.is_finite() || kib < 0.0 {
+        return Err(format!("{name} must not be negative"));
+    }
+    let bytes = kib * 1024.0;
+    if bytes > u64::MAX as f64 {
+        return Err(format!("{name} is too large"));
+    }
+    Ok(bytes.round() as u64)
 }
 
 fn set_text(doc: &mut DocumentMut, key: &str, text: &str) {
@@ -1641,18 +1688,20 @@ impl SchedulerForm {
         let Item::Table(table) = item else {
             return Err("scheduler must be a table".to_owned());
         };
-        let number = |key: &str| {
-            table
-                .get(key)
-                .and_then(Item::as_integer)
-                .unwrap_or(0)
-                .to_string()
+        let kib = |key: &str| {
+            format_kib_rate(
+                table
+                    .get(key)
+                    .and_then(Item::as_integer)
+                    .and_then(|value| u64::try_from(value).ok())
+                    .unwrap_or(0),
+            )
         };
         let flag =
             |key: &str, default: bool| table.get(key).and_then(Item::as_bool).unwrap_or(default);
         form.enabled = flag("enabled", false);
-        form.download_rate_limit = number("download_rate_limit");
-        form.upload_rate_limit = number("upload_rate_limit");
+        form.download_rate_limit = kib("download_rate_limit");
+        form.upload_rate_limit = kib("upload_rate_limit");
         form.pause_seeding = flag("pause_seeding", true);
         if let Some(week) = table.get("week").and_then(Item::as_array) {
             if week.len() != 7 {
@@ -1683,6 +1732,10 @@ impl SchedulerForm {
         for (label, text) in [
             ("Download limit", &self.download_rate_limit),
             ("Upload limit", &self.upload_rate_limit),
+        ] {
+            parse_kib_rate(text, &format!("Scheduler {label}"))?;
+        }
+        for (label, text) in [
             ("Active downloads", &self.active_downloads),
             ("Active seeds", &self.active_seeds),
         ] {
@@ -1699,8 +1752,16 @@ impl SchedulerForm {
     pub fn render_into(&self, doc: &mut DocumentMut) -> Result<(), String> {
         self.validate()?;
         let limits = (
-            self.download_rate_limit.trim().parse::<i64>().unwrap_or(0),
-            self.upload_rate_limit.trim().parse::<i64>().unwrap_or(0),
+            i64::try_from(parse_kib_rate(
+                &self.download_rate_limit,
+                "Scheduler download limit",
+            )?)
+            .map_err(|_| "Scheduler download limit is too large".to_owned())?,
+            i64::try_from(parse_kib_rate(
+                &self.upload_rate_limit,
+                "Scheduler upload limit",
+            )?)
+            .map_err(|_| "Scheduler upload limit is too large".to_owned())?,
         );
         let mut table = Table::new();
         table["enabled"] = value(self.enabled);
@@ -2633,8 +2694,8 @@ impl LabelField {
             Self::Name => crate::i18n::t("Name"),
             Self::Color => crate::i18n::t("Colour"),
             Self::MovePath => crate::i18n::t("Move on complete"),
-            Self::DownloadRateLimit => crate::i18n::t("Download limit (B/s)"),
-            Self::UploadRateLimit => crate::i18n::t("Upload limit (B/s)"),
+            Self::DownloadRateLimit => crate::i18n::t("Download limit (KiB/s)"),
+            Self::UploadRateLimit => crate::i18n::t("Upload limit (KiB/s)"),
             Self::ConnectionsLimit => crate::i18n::t("Connections"),
             Self::UploadSlotsLimit => crate::i18n::t("Upload slots"),
             Self::MatchTrackers => crate::i18n::t("Match trackers"),
@@ -2698,12 +2759,19 @@ impl LabelForm {
                 value.to_string()
             }
         };
+        let rates = |value: u64| {
+            if value == 0 {
+                String::new()
+            } else {
+                format_kib_rate(value)
+            }
+        };
         Self {
             name: label.name.clone(),
             color: label.color.clone(),
             move_completed_path: label.move_completed_path.clone(),
-            download_rate_limit: numbers(label.download_rate_limit),
-            upload_rate_limit: numbers(label.upload_rate_limit),
+            download_rate_limit: rates(label.download_rate_limit),
+            upload_rate_limit: rates(label.upload_rate_limit),
             connections_limit: numbers(u64::from(label.connections_limit)),
             upload_slots_limit: numbers(u64::from(label.upload_slots_limit)),
             match_trackers: label.match_trackers.join(", "),
@@ -2744,12 +2812,8 @@ impl LabelForm {
             name,
             color,
             move_completed_path: self.move_completed_path.trim().to_owned(),
-            download_rate_limit: parse_number(
-                &self.download_rate_limit,
-                "Download limit",
-                u64::MAX,
-            )?,
-            upload_rate_limit: parse_number(&self.upload_rate_limit, "Upload limit", u64::MAX)?,
+            download_rate_limit: parse_kib_rate(&self.download_rate_limit, "Download limit")?,
+            upload_rate_limit: parse_kib_rate(&self.upload_rate_limit, "Upload limit")?,
             connections_limit: parse_number(
                 &self.connections_limit,
                 "Connections limit",
@@ -3628,10 +3692,49 @@ mod tests {
     }
 
     #[test]
+    fn rate_limits_round_trip_in_kib() {
+        assert_eq!(format_kib_rate(50_000), "48.828");
+        assert_eq!(parse_kib_rate("48.828", "limit").expect("parse"), 50_000);
+        assert_eq!(format_kib_rate(5_000), "4.883");
+        assert_eq!(parse_kib_rate("4.883", "limit").expect("parse"), 5_000);
+        assert_eq!(format_kib_rate(1_024), "1");
+        assert_eq!(parse_kib_rate("1", "limit").expect("parse"), 1_024);
+        assert_eq!(format_kib_rate(0), "0");
+        assert_eq!(parse_kib_rate("", "limit").expect("parse"), 0);
+        assert!(parse_kib_rate("fast", "limit").is_err());
+        assert!(parse_kib_rate("-1", "limit").is_err());
+    }
+
+    #[test]
+    fn scheduler_rate_limits_are_edited_in_kib() {
+        let week = vec!["g".repeat(24); 7]
+            .iter()
+            .map(|row| format!("\"{row}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let raw = format!(
+            "[session]\nactive_downloads = 10\nactive_seeds = 100\n\n[scheduler]\nenabled = true\ntimezone = \"UTC\"\ndownload_rate_limit = 50000\nupload_rate_limit = 5000\npause_seeding = true\nweek = [{week}]\n"
+        );
+        let form = SchedulerForm::from_toml(&raw).expect("scheduler");
+        assert_eq!(form.download_rate_limit, "48.828");
+        assert_eq!(form.upload_rate_limit, "4.883");
+
+        let mut doc: DocumentMut = raw.parse().expect("toml");
+        form.render_into(&mut doc).expect("render");
+        let rendered = doc.to_string();
+        assert!(
+            rendered.contains("download_rate_limit = 50000"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("upload_rate_limit = 5000"), "{rendered}");
+        assert!(rendered.contains("active_downloads = 10"), "{rendered}");
+    }
+
+    #[test]
     fn render_preserves_comments_and_untouched_keys() {
         let raw = "# keep me\ndata_dir = \"/srv/ferrent\"\n\n[session]\n# limits\nupload_rate_limit = 10\n";
         let mut form = ConfigForm::from_toml(raw).expect("config");
-        form.upload_rate_limit = "2048".to_owned();
+        form.upload_rate_limit = "2".to_owned();
         form.active_limit = "12".to_owned();
         let rendered = form.render(raw).expect("render");
 
@@ -3693,7 +3796,7 @@ mod tests {
             name: " Movies ".to_owned(),
             color: "#112233".to_owned(),
             move_completed_path: "/mnt/media/movies".to_owned(),
-            download_rate_limit: "1024".to_owned(),
+            download_rate_limit: "1".to_owned(),
             upload_rate_limit: String::new(),
             connections_limit: "40".to_owned(),
             upload_slots_limit: "4".to_owned(),
@@ -3715,7 +3818,7 @@ mod tests {
         assert_eq!(back.match_trackers, "tracker.example, other.example");
         assert_eq!(back.connections_limit, "40");
         assert_eq!(back.upload_slots_limit, "4");
-        assert_eq!(back.download_rate_limit, "1024");
+        assert_eq!(back.download_rate_limit, "1");
         assert!(back.upload_rate_limit.is_empty());
     }
 

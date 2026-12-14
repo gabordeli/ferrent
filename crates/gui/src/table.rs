@@ -1334,9 +1334,7 @@ pub fn state_label(state: i32) -> &'static str {
 
 #[must_use]
 pub fn format_rate(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B/s")
-    } else if bytes < 1024 * 1024 {
+    if bytes < 1024 * 1024 {
         format!("{:.1} KiB/s", bytes as f64 / 1024.0)
     } else {
         format!("{:.1} MiB/s", bytes as f64 / (1024.0 * 1024.0))
@@ -1377,6 +1375,15 @@ mod tests {
         assert_eq!(ratio_label(4, 0), "∞");
         assert_eq!(ratio_label(38, 4), "9.5");
         assert_eq!(ratio_label(13, 15), "0.9");
+    }
+
+    #[test]
+    fn rates_are_always_kib_or_mib() {
+        assert_eq!(format_rate(0), "0.0 KiB/s");
+        assert_eq!(format_rate(500), "0.5 KiB/s");
+        assert_eq!(format_rate(1024), "1.0 KiB/s");
+        assert_eq!(format_rate(50_000), "48.8 KiB/s");
+        assert_eq!(format_rate(2 * 1024 * 1024), "2.0 MiB/s");
     }
 
     #[test]

@@ -5751,9 +5751,12 @@ impl App {
             row![
                 field(
                     SchedulerField::DownloadLimit,
-                    "Yellow download limit (B/s)"
+                    i18n::t("Yellow download limit (KiB/s)")
                 ),
-                field(SchedulerField::UploadLimit, "Yellow upload limit (B/s)"),
+                field(
+                    SchedulerField::UploadLimit,
+                    i18n::t("Yellow upload limit (KiB/s)")
+                ),
                 field(SchedulerField::ActiveDownloads, "Max active downloads"),
                 field(SchedulerField::ActiveSeeds, "Max seeding torrents"),
             ]
